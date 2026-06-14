@@ -1,0 +1,25 @@
+# GPU health / reliability — the "why did throughput suddenly drop?" and "is this
+# GPU dying?" signals from DCGM. All OPTIONAL fields (rules empty where DCGM does
+# not export them — no error).
+#
+# clock_throttle_reasons is a BITMASK. Bits 1 (GPU_IDLE) and 2 (APPLICATIONS_CLOCKS)
+# are BENIGN; anything above (>=32: SW/HW thermal, HW power-brake, SW power-cap,
+# sync-boost) is a REAL throttle that caps clocks and silently cuts throughput.
+# So "throttled" = reasons > 2 (excludes the benign bits).
+
+groups:
+  - name: gpu_health
+    interval: 30s
+    rules:
+      # Per-GPU throttle flag (1 = actively throttled for a non-benign reason).
+      - record: gpu:throttled
+        expr: DCGM_FI_DEV_CLOCK_THROTTLE_REASONS > bool 2
+
+      # Fleet counts for headline stats.
+      - record: cluster:gpu_throttled_count
+        expr: sum(DCGM_FI_DEV_CLOCK_THROTTLE_REASONS > bool 2)
+
+      # Total uncorrectable (double-bit) ECC errors across the fleet — any non-zero
+      # value means at least one GPU has seen memory corruption.
+      - record: cluster:gpu_uncorrectable_ecc_total
+        expr: sum(DCGM_FI_DEV_ECC_DBE_VOL_TOTAL)

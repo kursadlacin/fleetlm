@@ -1,0 +1,119 @@
+# promtool unit tests for the alert rules. Crucially includes the IDLE case,
+# proving the load-gated throughput alert does NOT false-positive when there is
+# simply no traffic — the brief's explicit anti-false-positive requirement.
+
+rule_files:
+  - ../../prometheus/rules/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # --- ModelDown: fires only after 2m of up==0 ---
+  - interval: 1m
+    input_series:
+      - series: 'up{job="vllm", vllm_instance="a", model="m8"}'
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 1m   # only 1m down -> not yet
+        alertname: VllmModelDown
+        exp_alerts: []
+      - eval_time: 3m   # sustained -> fires
+        alertname: VllmModelDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: vllm, vllm_instance: a, model: m8 }
+            exp_annotations:
+              summary: "vLLM instance a is down"
+              description: "vLLM instance a (m8) has not served /metrics for 2m+."
+
+  # --- LowThroughput: fires when throughput collapses WHILE under load.
+  #     Series carry the raw `engine` label real vLLM v1 emits, so this also
+  #     proves the `running + waiting` binary op and `sum by` survive it. ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:generation_tokens_total{model_name="m8", engine="0", model="m8", vllm_instance="a"}'
+        values: "0+0x12"      # flat counter -> rate ~0 (< 5)
+      - series: 'vllm:num_requests_running{model_name="m8", engine="0", model="m8", vllm_instance="a"}'
+        values: "3x12"
+      - series: 'vllm:num_requests_waiting{model_name="m8", engine="0", model="m8", vllm_instance="a"}'
+        values: "2x12"        # inflight = 5 (> 1) -> gate open
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: VllmLowThroughput
+        exp_alerts:
+          - exp_labels: { severity: warning, vllm_instance: a, model: m8 }
+            exp_annotations:
+              summary: "Throughput collapse on a"
+              description: "Generation under 5 tok/s for 10m while requests are queued on a (m8)."
+
+  # --- LowThroughput: idle hours must NOT fire (false-positive guard) ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:generation_tokens_total{model_name="m8", model="m8", vllm_instance="a"}'
+        values: "0+0x12"      # zero throughput...
+      - series: 'vllm:num_requests_running{model_name="m8", model="m8", vllm_instance="a"}'
+        values: "0x12"
+      - series: 'vllm:num_requests_waiting{model_name="m8", model="m8", vllm_instance="a"}'
+        values: "0x12"        # ...but NO traffic -> gate closed -> no alert
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: VllmLowThroughput
+        exp_alerts: []
+
+  # --- QueueDepthHigh ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="a", model="m8"}'
+        values: "25x7"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: VllmQueueDepthHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, vllm_instance: a, model: m8 }
+            exp_annotations:
+              summary: "Queue building on a"
+              description: "More than 10 requests waiting for 5m on a (m8)."
+
+  # --- QueueWaitHigh: p99 queue wait above 5s, sustained 5m -> fires ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:queue_seconds:p99_5m{vllm_instance="a", model="m8"}'
+        values: "7x7"          # 7s p99 (> 5)
+    alert_rule_test:
+      - eval_time: 4m          # < 5m sustained -> not yet
+        alertname: VllmQueueWaitHigh
+        exp_alerts: []
+      - eval_time: 6m          # sustained 5m -> fires
+        alertname: VllmQueueWaitHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, vllm_instance: a, model: m8 }
+            exp_annotations:
+              summary: "Queue wait p99 high on a"
+              description: "p99 queue wait above 5s for 5m on a (m8)."
+
+  # --- LitellmHighErrorRate: >5% errors UNDER real traffic -> fires ---
+  - interval: 1m
+    input_series:
+      - series: 'litellm_requests_total{key_alias="k", team="t", model="qwen"}'
+        values: "0+100x12"     # ~100 req/min -> well above the load gate
+      - series: 'litellm_errors_total{key_alias="k", team="t", model="qwen"}'
+        values: "0+20x12"      # 20% failing (> 5%)
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: LitellmHighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: warning, model: qwen }
+            exp_annotations:
+              summary: "High error rate on qwen"
+              description: "More than 5% of requests to qwen failed over 10m (under real traffic)."
+
+  # --- LitellmHighErrorRate: high error % but LOW traffic -> gated (no alert) ---
+  - interval: 1m
+    input_series:
+      - series: 'litellm_requests_total{key_alias="k", team="t", model="qwen"}'
+        values: "0+1x12"       # ~1 req/min -> below min_requests load gate
+      - series: 'litellm_errors_total{key_alias="k", team="t", model="qwen"}'
+        values: "0+1x12"       # 100% error, but too few requests to matter
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: LitellmHighErrorRate
+        exp_alerts: []

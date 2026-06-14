@@ -1,0 +1,21 @@
+# Read-only Postgres datasource on LiteLLM's SpendLogs, for DEEP / SELECTIVE /
+# historical analytics (per-key, per-hour-of-day, percentiles, concurrency) that
+# Prometheus cannot do. Connection comes from env (set per environment); the DB
+# user MUST be read-only (see README). Grafana expands ${ENV} in provisioning.
+apiVersion: 1
+datasources:
+  - name: LiteLLM-SpendLogs
+    uid: litellm_pg
+    type: postgres
+    access: proxy
+    url: ${LITELLM_PG_HOST}:${LITELLM_PG_PORT}
+    user: ${LITELLM_PG_USER}
+    isDefault: false
+    editable: false
+    jsonData:
+      database: ${LITELLM_PG_DB}
+      sslmode: ${LITELLM_PG_SSLMODE}
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: ${LITELLM_PG_PASSWORD}

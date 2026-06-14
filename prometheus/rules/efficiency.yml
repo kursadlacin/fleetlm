@@ -1,0 +1,47 @@
+# Efficiency & capacity recording rules — the manager's "do we have too much or
+# too little hardware?" question, answered in money and headroom terms rather
+# than engineer jargon.
+#
+# THRESHOLDS (tune for your fleet — this rule file is the single source, same
+# convention as prometheus/rules/bottleneck.yml; config/thresholds.yml is only for
+# alert thresholds):
+#   gpu_idle_tensor_threshold = 0.05   tensor_active below this => GPU effectively idle
+#
+# Notes:
+#  - Idle fraction uses REAL tensor activity (DCGM), not request counts, so a GPU
+#    that is powered but doing no compute still counts as idle — money burned for
+#    nothing. This is the "we may have over-provisioned" evidence.
+#  - $/Mtoken divides two rates over the same 1h window; while the fleet is idle
+#    both are ~0 and the ratio is NaN (a gap in the graph), which is exactly what
+#    we want — no fake spikes during quiet hours.
+#  - The 2h queue projection is a linear trend (predict_linear), clamped at 0 so a
+#    reading of "0" means "projected to clear". Rising values are the "we will run
+#    out of capacity" early warning that justifies more hardware.
+
+groups:
+  - name: efficiency
+    interval: 30s
+    rules:
+      # How many fleet GPUs are powered but effectively doing nothing right now.
+      - record: cluster:gpu_idle_count
+        expr: sum(DCGM_FI_PROF_PIPE_TENSOR_ACTIVE < bool 0.05)
+
+      # ... as a fraction of the whole fleet (0 = all busy, 1 = all idle).
+      - record: cluster:gpu_idle_fraction
+        expr: >
+          sum(DCGM_FI_PROF_PIPE_TENSOR_ACTIVE < bool 0.05)
+          / count(DCGM_FI_PROF_PIPE_TENSOR_ACTIVE)
+
+      # Unit economics: dollars spent per million tokens actually delivered, fleet
+      # wide, over the last hour. The headline "are we getting our money's worth"
+      # number, and the one to watch when comparing models or quantisations.
+      - record: cluster:usd_per_mtoken:rate1h
+        expr: >
+          sum(rate(litellm_spend_usd_total[1h]))
+          / sum(rate(litellm_prompt_tokens_total[1h]) + rate(litellm_completion_tokens_total[1h]))
+          * 1e6
+
+      # Linear projection of queue depth 2h out, per instance. Clamped at 0 so the
+      # panel reads "0 = clearing"; a climbing value is the capacity runway warning.
+      - record: vllm_instance:requests_waiting:predict2h
+        expr: clamp_min(predict_linear(vllm_instance:requests_waiting:max[2h], 2 * 3600), 0)

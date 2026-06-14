@@ -1,0 +1,147 @@
+{
+  "uid": "llmobs-efficiency-retro",
+  "title": "Efficiency Retrospective — What Would Have Been Better (Engineer)",
+  "tags": ["fleetlm", "engineer", "efficiency"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-30d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm_instance:prefix_cache_hit_ratio:ratio5m, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "How to read this",
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**Retrospective efficiency — defensible, looking back over the selected window.**\n\n- **MEASURED** (rows below): realized savings/costs from real vLLM counters — prefix-cache hit ratio, encoder-cache hit ratio, preemptions, prefill/decode split. These are facts, not guesses (prefix caching is on by default in v1, so the hit ratio is the benefit it *already* delivered).\n- **ESTIMATED** (bottom): the share of the window spent config-bound vs KV-bound vs HW-bound, from the bottleneck verdict. Config-bound time is the part a **scheduler/config change** (max_num_seqs / max_num_batched_tokens / concurrency) — *not* more hardware — would have cleared.\n- **NOT shown** (would need a simulator, so we don't fake a number): the exact optimal batch size, or the precise % gain from a specific extra-VRAM allocation."
+      }
+    },
+    {
+      "id": 2,
+      "type": "row",
+      "title": "Realized cache savings (measured)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 4 }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Prefix cache hit ratio — share of prefill token-work already saved",
+      "description": "vllm:prompt_tokens_cached / vllm:prompt_tokens. Higher = more prompt prefill avoided by reuse. This is the realized benefit of prefix caching (on by default in v1).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:prefix_cache_hit_ratio:ratio5m{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Encoder / multimodal cache hit ratio (vision models)",
+      "description": "vllm:mm_cache_hits / vllm:mm_cache_queries. For vision models (e.g. Qwen2-VL), the share of image items served from cache — i.e. vision-encoder compute skipped. Empty for text models.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:mm_cache_hit_ratio:ratio5m{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Prompt tokens/s whose prefill recompute was avoided",
+      "description": "Cached prompt tokens per second — the concrete prefill work prefix caching saved. Multiply by your per-token prefill cost for a money figure.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:prompt_tokens_cache_saved:rate5m{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Waste & phase split (measured)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Preemptions/s — KV-pressure waste (recomputed requests)",
+      "description": "vllm:num_preemptions rate. Requests evicted under KV pressure and recomputed = wasted GPU work. A sustained rate is the fingerprint of KV-bound waste; config-bound runs at ~0 because KV is not full. This is where MORE KV space / VRAM would have paid off.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:preemptions:rate5m{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Prefill share of inference time (prefill vs decode)",
+      "description": "request_prefill_time / request_inference_time. High = prefill-dominated (chunked-prefill / prefill-decode disaggregation candidate); low = generation-dominated. Guides where to spend tuning effort.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:prefill_time_fraction:ratio5m{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Counterfactual: where was the constraint over this window? (estimated)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 30 }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "% of window CONFIG-bound (a tuning fix, not hardware, would have helped)",
+      "description": "Share of the selected window each model spent config-bound (queue with low KV & low tensor). This is the headroom recoverable by tuning max_num_seqs / max_num_batched_tokens / concurrency — no new hardware.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 31 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "avg_over_time(bottleneck:config_bound{model=~\"$model\"}[$__range])", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "% of window KV-bound (more KV space / VRAM would have helped)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 31 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "avg_over_time(bottleneck:kv_bound{model=~\"$model\"}[$__range])", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "% of window HW-bound (only more GPUs would have helped)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 31 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "avg_over_time(bottleneck:hw_bound{model=~\"$model\"}[$__range])", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+# Canonical metric-role -> actual metric-name mapping.
+#
+# Rules and dashboards reference the CANONICAL (current vLLM v1) names below.
+# If your cluster runs an older vLLM whose metric names differ, either:
+#   (a) edit the names here AND in prometheus/rules/*, or
+#   (b) normalise old -> canonical at scrape time with metric_relabel_configs
+#       (a commented example is provided in prometheus/prometheus.yml).
+#
+# This file is also the single source of truth the vLLM/DCGM mocks emit from,
+# and the catalog test (tests/dashboards) checks that every metric referenced
+# by a dashboard/rule exists here.
+
+# Label vLLM uses to identify the served model on every metric.
+model_label: model_name
+
+vllm:
+  requests_running: vllm:num_requests_running
+  requests_waiting: vllm:num_requests_waiting
+  kv_cache_usage: vllm:kv_cache_usage_perc
+  ttft_seconds: vllm:time_to_first_token_seconds
+  # vLLM v0 name was vllm:time_per_output_token_seconds
+  inter_token_latency_seconds: vllm:inter_token_latency_seconds
+  e2e_latency_seconds: vllm:e2e_request_latency_seconds
+  queue_time_seconds: vllm:request_queue_time_seconds
+  prompt_tokens_total: vllm:prompt_tokens_total
+  generation_tokens_total: vllm:generation_tokens_total
+  request_success_total: vllm:request_success_total
+
+  # --- Efficiency / counterfactual signals (vLLM v1; OPTIONAL on older engines) ---
+  # These power the "what would have been better" retrospective. They are NOT in
+  # the required-role set, so a v0 cluster can omit them without failing config
+  # load; the efficiency dashboard/rules simply show nothing for that instance.
+  prompt_tokens_cached_total: vllm:prompt_tokens_cached_total   # cached prefill tokens (local+external)
+  prefix_cache_queries_total: vllm:prefix_cache_queries_total   # queried prefill tokens
+  prefix_cache_hits_total: vllm:prefix_cache_hits_total         # hit prefill tokens
+  mm_cache_queries_total: vllm:mm_cache_queries_total           # multimodal/encoder cache queries (items)
+  mm_cache_hits_total: vllm:mm_cache_hits_total                 # multimodal/encoder cache hits (items)
+  num_preemptions_total: vllm:num_preemptions_total             # requests evicted under KV pressure & recomputed
+  prefill_time_seconds: vllm:request_prefill_time_seconds       # histogram: time in PREFILL phase
+  decode_time_seconds: vllm:request_decode_time_seconds         # histogram: time in DECODE phase
+  inference_time_seconds: vllm:request_inference_time_seconds   # histogram: time in RUNNING phase (prefill+decode)
+
+dcgm:
+  gpu_temp: DCGM_FI_DEV_GPU_TEMP
+  tensor_active: DCGM_FI_PROF_PIPE_TENSOR_ACTIVE
+  gr_engine_active: DCGM_FI_PROF_GR_ENGINE_ACTIVE
+  power_usage: DCGM_FI_DEV_POWER_USAGE
+  vram_used: DCGM_FI_DEV_FB_USED
+  vram_free: DCGM_FI_DEV_FB_FREE
+  # HBM memory-bandwidth activity. High dram_active with LOW tensor_active = the
+  # workload is MEMORY-BANDWIDTH-bound (typical of the decode phase), not
+  # compute-bound — a faster tensor core wouldn't help; faster/more memory would.
+  # A DCGM *profiling* (DCP) field — not every deployment enables it, so it is
+  # OPTIONAL: rules/panels just show nothing where it is absent.
+  dram_active: DCGM_FI_PROF_DRAM_ACTIVE
+
+  # --- GPU health / reliability (OPTIONAL; explains sudden perf drops & faults) ---
+  # clock_throttle_reasons is a BITMASK: 1=GPU_IDLE, 2=APP_CLOCKS (both benign),
+  # higher bits (>=32) = thermal/power/sync throttling — the "why did throughput
+  # suddenly drop?" signal. ECC DBE (double-bit) is uncorrectable = data corruption
+  # / drain the GPU. XID != 0 = an NVIDIA GPU fault was reported.
+  clock_throttle_reasons: DCGM_FI_DEV_CLOCK_THROTTLE_REASONS
+  ecc_sbe_total: DCGM_FI_DEV_ECC_SBE_VOL_TOTAL   # single-bit (correctable, benign)
+  ecc_dbe_total: DCGM_FI_DEV_ECC_DBE_VOL_TOTAL   # double-bit (UNCORRECTABLE — serious)
+  xid_errors: DCGM_FI_DEV_XID_ERRORS             # last XID error code (0 = none)

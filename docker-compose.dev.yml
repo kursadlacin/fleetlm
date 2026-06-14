@@ -1,0 +1,61 @@
+# Local-dev overlay: simulated vLLM instances (no GPU). Compose this ON TOP of
+# the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+# (or just `make up-dev`, which also renders the dev scrape targets first).
+#
+# Each mock is one simulated vLLM instance serving one model in a chosen
+# scenario, mirroring the real per-instance scrape model. DCGM/LiteLLM mocks and
+# MailHog are layered in at later milestones.
+
+services:
+  vllm-mock-healthy:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["vllm-mock"]
+    environment:
+      VLLM_MOCK_MODEL: llama-3.1-8b-instruct
+      VLLM_MOCK_SCENARIO: healthy
+      VLLM_MOCK_PORT: "8000"
+
+  vllm-mock-hwbound:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["vllm-mock"]
+    environment:
+      VLLM_MOCK_MODEL: llama-3.1-70b-instruct
+      VLLM_MOCK_SCENARIO: hw_bound
+      VLLM_MOCK_PORT: "8000"
+
+  vllm-mock-configbound:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["vllm-mock"]
+    environment:
+      VLLM_MOCK_MODEL: qwen2.5-7b-instruct
+      VLLM_MOCK_SCENARIO: config_bound
+      VLLM_MOCK_PORT: "8000"
+
+  # Simulated DCGM exporter: one process emits the whole mock GPU fleet.
+  dcgm-mock:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["dcgm-mock"]
+    environment:
+      DCGM_MOCK_SCENARIO: dcgm_dev_fleet
+      DCGM_MOCK_PORT: "9400"
+
+  # Catches the alert e-mails Alertmanager sends, so email delivery is verifiable
+  # with no real SMTP server. Web UI + API on :8025.
+  mailhog:
+    image: ${MAILHOG_IMAGE:-mailhog/mailhog:latest}
+    ports:
+      - "8025:8025"
+
+  # Stand-in for LiteLLM's Postgres, seeded with synthetic SpendLogs on first
+  # init. The accounting exporter (base compose) connects here by default.
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+      POSTGRES_DB: litellm
+    volumes:
+      - ./mocks/seed_litellm/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"   # exposed so the integration test can query directly

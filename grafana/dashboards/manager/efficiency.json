@@ -1,0 +1,90 @@
+{
+  "uid": "llmobs-efficiency",
+  "title": "Efficiency & Capacity (Manager)",
+  "tags": ["fleetlm", "manager"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "GPUs idle right now",
+      "description": "GPUs that are powered on but doing essentially no compute (real tensor activity below the idle threshold). Idle-but-on GPUs are money spent for nothing — the evidence behind 'we may have too much hardware'. Needs GPU monitoring (DCGM).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 3 } ] } } },
+      "targets": [ { "refId": "A", "expr": "cluster:gpu_idle_count", "instant": true } ]
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Fleet idle fraction",
+      "description": "Share of the whole GPU fleet sitting idle. Sustained high values mean over-provisioning; near zero with a growing queue means the opposite.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "showThresholdLabels": false, "showThresholdMarkers": true },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 0.3 }, { "color": "red", "value": 0.6 } ] } } },
+      "targets": [ { "refId": "A", "expr": "cluster:gpu_idle_fraction", "instant": true } ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Cost per million tokens (last 1h)",
+      "description": "Dollars spent per million tokens actually delivered across the fleet. The plain unit-economics number — falling is good (more output per dollar). Blank while there is no traffic.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "targets": [ { "refId": "A", "expr": "cluster:usd_per_mtoken:rate1h" } ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Cost per million tokens — trend",
+      "description": "Watch this when comparing models or quantisations: the cheaper way to serve the same work shows up here.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "targets": [ { "refId": "A", "expr": "cluster:usd_per_mtoken:rate1h", "legendFormat": "$/Mtoken" } ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Projected queue in 2h by model (capacity runway)",
+      "description": "A straight-line projection of how deep each model's request queue will be in two hours at the current trend. 0 means projected to clear. A persistently climbing line is the 'we will run out of capacity' early warning that justifies more hardware.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "none", "min": 0 } },
+      "targets": [ { "refId": "A", "expr": "max by (model) (vllm_instance:requests_waiting:predict2h)", "legendFormat": "{{model}}" } ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "30-day showback by team (requests · tokens · spend)",
+      "description": "Per-team consumption over the last 30 days for chargeback/showback. Anonymised — no raw API keys or per-user rows.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 13 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (team) (increase(litellm_requests_total[30d]))", "format": "table", "instant": true },
+        { "refId": "B", "expr": "sum by (team) (increase(litellm_prompt_tokens_total[30d]) + increase(litellm_completion_tokens_total[30d]))", "format": "table", "instant": true },
+        { "refId": "C", "expr": "sum by (team) (increase(litellm_spend_usd_total[30d]))", "format": "table", "instant": true }
+      ],
+      "transformations": [
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "renameByName": {
+          "team": "Team",
+          "Value #A": "Requests (30d)",
+          "Value #B": "Tokens (30d)",
+          "Value #C": "Spend (30d, USD)"
+        } } }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [
+        { "matcher": { "id": "byName", "options": "Spend (30d, USD)" }, "properties": [ { "id": "unit", "value": "currencyUSD" } ] }
+      ] }
+    }
+  ]
+}

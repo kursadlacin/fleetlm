@@ -1,0 +1,67 @@
+# promtool unit tests for the bottleneck verdict. Feeds the three upstream
+# recorded signals directly and asserts each scenario yields the right state:
+#   0 Healthy · 1 HW-bound · 2 KV-bound · 3 Config-bound.
+#
+# This is the regression guard for the single most important output of the whole
+# system — the hardware-vs-config diagnosis.
+
+rule_files:
+  - ../../prometheus/rules/bottleneck.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # healthy: empty queue
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="h", model="m8"}'
+        values: "0x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="h", model="m8"}'
+        values: "0.35x5"
+      - series: 'model:gpu_tensor_active:max{vllm_instance="h", model="m8"}'
+        values: "0.55x5"
+      # hw_bound: queue + KV full + tensor pegged
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="hw", model="m70"}'
+        values: "40x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="hw", model="m70"}'
+        values: "0.96x5"
+      - series: 'model:gpu_tensor_active:max{vllm_instance="hw", model="m70"}'
+        values: "0.94x5"
+      # kv_bound: queue + KV full but tensor LOW
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="kv", model="mk"}'
+        values: "25x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="kv", model="mk"}'
+        values: "0.985x5"
+      - series: 'model:gpu_tensor_active:max{vllm_instance="kv", model="mk"}'
+        values: "0.20x5"
+      # config_bound: queue long but KV + tensor LOW
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="cf", model="mc"}'
+        values: "30x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="cf", model="mc"}'
+        values: "0.25x5"
+      - series: 'model:gpu_tensor_active:max{vllm_instance="cf", model="mc"}'
+        values: "0.12x5"
+    promql_expr_test:
+      - expr: bottleneck:state
+        eval_time: 3m
+        exp_samples:
+          - labels: 'bottleneck:state{vllm_instance="h", model="m8"}'
+            value: 0
+          - labels: 'bottleneck:state{vllm_instance="hw", model="m70"}'
+            value: 1
+          - labels: 'bottleneck:state{vllm_instance="kv", model="mk"}'
+            value: 2
+          - labels: 'bottleneck:state{vllm_instance="cf", model="mc"}'
+            value: 3
+      # Spot-check an indicator is mutually exclusive (only config_bound active for cf).
+      - expr: bottleneck:config_bound
+        eval_time: 3m
+        exp_samples:
+          - labels: 'bottleneck:config_bound{vllm_instance="h", model="m8"}'
+            value: 0
+          - labels: 'bottleneck:config_bound{vllm_instance="hw", model="m70"}'
+            value: 0
+          - labels: 'bottleneck:config_bound{vllm_instance="kv", model="mk"}'
+            value: 0
+          - labels: 'bottleneck:config_bound{vllm_instance="cf", model="mc"}'
+            value: 1

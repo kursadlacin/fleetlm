@@ -1,0 +1,15 @@
+# DEV targets — point at the mock containers (docker-compose.dev.yml), not real
+# vLLM. Rendered into prometheus/file_sd/vllm.json by `make up-dev`.
+instances:
+  - instance: llama3-8b-a
+    model: llama-3.1-8b-instruct
+    host: vllm-mock-healthy
+    port: 8000
+  - instance: llama3-70b-a
+    model: llama-3.1-70b-instruct
+    host: vllm-mock-hwbound
+    port: 8000
+  - instance: qwen2-7b-a
+    model: qwen2.5-7b-instruct
+    host: vllm-mock-configbound
+    port: 8000

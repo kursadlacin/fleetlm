@@ -1,0 +1,137 @@
+{
+  "uid": "llmobs-litellm-deep",
+  "title": "LiteLLM — Deep Analytics (SpendLogs SQL)",
+  "tags": ["fleetlm", "engineer", "litellm", "analytics"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": { "from": "now-30d", "to": "now" },
+  "description": "Per-key, selective, historical analytics straight from LiteLLM's SpendLogs (Postgres). Pick a key, a timezone and an hour-of-day window (e.g. 11.0 to 11.5 = 11:00-11:30) over any date range. PII columns are never selected.",
+  "templating": {
+    "list": [
+      {
+        "name": "key_alias",
+        "label": "API key (alias)",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "litellm_pg" },
+        "query": "SELECT DISTINCT \"key_alias\" FROM \"LiteLLM_VerificationToken\" WHERE \"key_alias\" IS NOT NULL ORDER BY 1",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "litellm_pg" },
+        "query": "SELECT DISTINCT \"model\" FROM \"LiteLLM_SpendLogs\" ORDER BY 1",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": "%",
+        "multi": false,
+        "current": { "text": "All", "value": "%" }
+      },
+      {
+        "name": "tz",
+        "label": "Timezone",
+        "type": "custom",
+        "query": "Europe/Istanbul,UTC,Europe/London,America/New_York",
+        "current": { "text": "Europe/Istanbul", "value": "Europe/Istanbul" },
+        "options": [
+          { "text": "Europe/Istanbul", "value": "Europe/Istanbul", "selected": true },
+          { "text": "UTC", "value": "UTC", "selected": false },
+          { "text": "Europe/London", "value": "Europe/London", "selected": false },
+          { "text": "America/New_York", "value": "America/New_York", "selected": false }
+        ]
+      },
+      {
+        "name": "from_hour",
+        "label": "From hour (local, decimal)",
+        "type": "textbox",
+        "query": "0",
+        "current": { "text": "0", "value": "0" }
+      },
+      {
+        "name": "to_hour",
+        "label": "To hour (local, decimal)",
+        "type": "textbox",
+        "query": "24",
+        "current": { "text": "24", "value": "24" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "What this shows",
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "options": { "mode": "markdown", "content": "Pick an **API key**, a **timezone**, and an **hour-of-day window** (e.g. `from_hour=11`, `to_hour=11.5` = 11:00–11:30), then set the date range (top-right, e.g. last 30 days). Everything below is computed from real per-request SpendLogs rows. *Queue/wait per key* is shown as request latency + TTFT (vLLM's internal queue is system-level — see the serving dashboards)." }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Requests & context tokens (selected window)",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 5, "w": 12, "x": 0, "y": 3 },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" } },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS \"requests\", COALESCE(sum(s.\"prompt_tokens\"),0) AS \"prompt_tokens\", COALESCE(sum(s.\"completion_tokens\"),0) AS \"completion_tokens\", COALESCE(sum(s.\"total_tokens\"),0) AS \"context_tokens\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour}" } ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Max & Mean parallel requests (in flight)",
+      "description": "Max = peak simultaneous in-flight (sweep line over start/end). Mean = total processing-seconds / active span (Little's law). 'Parallel' = being processed at the same time, not arriving together.",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 3 },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" } },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "WITH f AS (SELECT s.\"startTime\" AS st, s.\"endTime\" AS en FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} AND s.\"endTime\" IS NOT NULL), ev AS (SELECT st AS t, 1 AS d FROM f UNION ALL SELECT en AS t, -1 AS d FROM f) SELECT (SELECT COALESCE(max(running),0) FROM (SELECT sum(d) OVER (ORDER BY t, d) AS running FROM ev) z) AS \"max_parallel\", ROUND((SELECT COALESCE(sum(EXTRACT(EPOCH FROM (en-st))),0) FROM f)::numeric / NULLIF((SELECT EXTRACT(EPOCH FROM (max(en)-min(st))) FROM f),0), 2) AS \"mean_parallel\"" } ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Latency percentiles (s)",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 5, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" } },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p50\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p95\", ROUND(percentile_cont(0.99) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p99\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour}" } ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Time-to-first-token (s) — queue/wait proxy",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "" } },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"completionStartTime\"-s.\"startTime\")))::numeric,3) AS \"ttft_p50\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"completionStartTime\"-s.\"startTime\")))::numeric,3) AS \"ttft_p95\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"completionStartTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour}" } ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Which models this key used (in window)",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT s.\"model\" AS \"model\", count(*) AS \"requests\", COALESCE(sum(s.\"total_tokens\"),0) AS \"context_tokens\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p95_s\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} GROUP BY 1 ORDER BY 2 DESC" } ]
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Hour-of-day profile (requests by local hour, whole range)",
+      "description": "Reveals which hours this key is busiest across the selected date range — ignores the hour-window filter so you see all 24 hours.",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT floor(EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600)::int AS \"hour\", count(*) AS \"requests\", ROUND(avg(EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"avg_latency_s\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"endTime\" IS NOT NULL GROUP BY 1 ORDER BY 1" } ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "p95 latency over time (selected window)",
+      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [ { "refId": "A", "format": "time_series", "rawSql": "SELECT $__timeGroup(s.\"startTime\",'1m') AS \"time\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p95_latency_s\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} GROUP BY 1 ORDER BY 1" } ]
+    }
+  ]
+}

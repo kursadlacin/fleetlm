@@ -1,0 +1,24 @@
+name: kv_bound
+description: >
+  KV cache is the wall: queue building and KV near full, but GPU tensor activity
+  is LOW (compute idles waiting on memory). Verdict: "KV/memory-bound — KV
+  space / quantization / shorter context".
+gauges:
+  requests_running: 8
+  requests_waiting: 25
+  kv_cache_usage: 0.985
+rates:
+  generation_tokens_per_s: 700
+  prompt_tokens_per_s: 300
+  requests_per_s: 3
+  preemptions_per_s: 2.0        # KV pressure -> heavy eviction & recompute (the tell)
+cache:
+  prefix_hit_ratio: 0.3
+latency_means:
+  ttft_seconds: 0.7
+  inter_token_latency_seconds: 0.05
+  e2e_latency_seconds: 7.0
+  queue_time_seconds: 4.0
+  prefill_time_seconds: 1.0
+  decode_time_seconds: 6.0
+  inference_time_seconds: 7.0

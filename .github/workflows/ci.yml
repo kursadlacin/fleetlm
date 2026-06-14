@@ -1,0 +1,28 @@
+name: CI
+
+# The offline gate that mirrors what an air-gapped operator can run: pytest +
+# promtool rule tests + Prometheus config check + docker compose config lint.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Create venv and install deps
+        run: make venv
+
+      - name: Run the full offline gate (make validate)
+        # validate.sh runs promtool from the prom/prometheus image and lints the
+        # compose files; the ubuntu runner has Docker + Compose v2 available.
+        run: make validate

@@ -1,0 +1,85 @@
+{
+  "uid": "llmobs-engine-advisor",
+  "title": "Engine Fit Advisor — vLLM vs TensorRT-LLM vs SGLang (Engineer)",
+  "tags": ["fleetlm", "engineer", "engine"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(bottleneck:state, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Honesty note — read first",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**This page does NOT predict that another engine would be N% faster — that is not derivable from vLLM's telemetry.** It tells you, from MEASURED signals, *whether a different engine is even worth A/B-testing*, and *which* engine's strengths target your current bottleneck.\n\n- **Bottleneck verdict** (below): what is actually limiting each model right now.\n- **Compute-headroom ceiling**: the fraction of GPU tensor-compute sitting idle *under load* — the UPPER BOUND on what any more compute-efficient engine/config could reclaim. Near 0 → you're at the silicon limit, a swap won't help. High → something other than raw compute limits you (often tunable on the current engine first).\n- **Feature matrix**: each engine's notable strength mapped to the bottleneck it targets (cited). Cross-reference your verdict.\n\nThe only way to a real number is a **real A/B**: route a traffic slice via LiteLLM to a canary (SGLang exposes `sglang_*` metrics; TensorRT-LLM via Triton/Dynamo) and compare these same panels per model."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Current bottleneck verdict per model",
+      "description": "0 Healthy · 1 HW-bound (more GPUs) · 2 KV-bound (more KV/VRAM, quantization) · 3 Config-bound (tune the current engine first).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "Healthy", "color": "green" },
+              "1": { "text": "HW-bound", "color": "red" },
+              "2": { "text": "KV-bound", "color": "orange" },
+              "3": { "text": "Config-bound", "color": "yellow" }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "bottleneck:state{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Compute-headroom ceiling (unused tensor-compute under load)",
+      "description": "1 - tensor_active, gated to when there is queue/running work. CEILING on the throughput a more compute-efficient engine/config could reclaim — NOT a per-engine prediction. Needs GPU pinning.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "model:compute_idle_fraction:ratio{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Engine capability matrix (advisory, cited) — match a row's `targets` to your verdict",
+      "description": "From config/engine_features.yml. Advisory only; every row is sourced. Find rows whose `targets` equals your current bottleneck verdict above.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 12 },
+      "transformations": [
+        { "id": "labelsToFields", "options": { "mode": "columns" } },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Value": true, "__name__": true } } }
+      ],
+      "targets": [
+        { "refId": "A", "expr": "engine_feature", "format": "table", "instant": true }
+      ]
+    }
+  ]
+}

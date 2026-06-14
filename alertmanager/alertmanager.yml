@@ -1,0 +1,39 @@
+# Alertmanager — routes alerts to e-mail.
+#
+# Defaults target the local MailHog (docker-compose.dev.yml) so email delivery is
+# verifiable offline. FOR PRODUCTION, change the marked lines:
+#   * smtp_smarthost -> your internal SMTP relay host:port
+#   * smtp_from / email_configs.to -> your real addresses
+#   * if your relay needs auth: set smtp_auth_username and
+#     smtp_auth_password_file (a mounted secret) and smtp_require_tls: true
+# Alertmanager does not expand env vars, so these live in this file directly;
+# never commit a real SMTP password — use smtp_auth_password_file.
+
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "mailhog:1025"          # PROD: your internal SMTP relay
+  smtp_from: "fleetlm@example.com"   # PROD: your sender address
+  smtp_require_tls: false                 # PROD: usually true for a real relay
+
+route:
+  receiver: email
+  group_by: ["alertname", "vllm_instance"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: email
+      repeat_interval: 1h
+
+receivers:
+  - name: email
+    email_configs:
+      - to: "oncall@example.com"          # PROD: your distribution list
+        send_resolved: true
+        headers:
+          Subject: '{{ template "email.subject" . }}'
+        html: '{{ template "email.body" . }}'
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl

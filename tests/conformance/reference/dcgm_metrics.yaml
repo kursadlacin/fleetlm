@@ -1,0 +1,43 @@
+# FROZEN upstream reference — NVIDIA dcgm-exporter field names + UNITS.
+#
+# The GPU<->model bridge and the bottleneck verdict's tensor signal depend on
+# these exact field names, and VRAM panels depend on the UNIT (DCGM reports
+# framebuffer memory in MiB, not bytes — a classic off-by-2^20 trap). Frozen here
+# and checked offline by tests/conformance/test_dcgm_metrics_conformance.py.
+#
+# Source:  NVIDIA/dcgm-exporter -> etc/default-counters.csv
+# Ref:     main
+# Fetched: 2026-06-13
+#
+# Refresh: re-fetch the CSV and update names/units here, then fix metrics_map.yml
+# / rules / mock if anything drifted.
+
+metrics:
+  - role: gpu_temp
+    name: DCGM_FI_DEV_GPU_TEMP
+    type: gauge
+    unit: celsius
+  - role: tensor_active
+    name: DCGM_FI_PROF_PIPE_TENSOR_ACTIVE
+    type: gauge
+    unit: ratio          # 0..1, cycles the tensor (HMMA) pipe is active
+  - role: gr_engine_active
+    name: DCGM_FI_PROF_GR_ENGINE_ACTIVE
+    type: gauge
+    unit: ratio
+  - role: power_usage
+    name: DCGM_FI_DEV_POWER_USAGE
+    type: gauge
+    unit: watt
+  - role: vram_used
+    name: DCGM_FI_DEV_FB_USED
+    type: gauge
+    unit: mib            # Framebuffer memory used (in MiB) — NOT bytes
+  - role: vram_free
+    name: DCGM_FI_DEV_FB_FREE
+    type: gauge
+    unit: mib            # Framebuffer memory free (in MiB) — NOT bytes
+
+# A recording-rule output named `*_bytes` that derives from an MiB field MUST
+# convert (× 1024*1024). The conformance test enforces this for vram.
+mib_to_bytes_factor: 1048576

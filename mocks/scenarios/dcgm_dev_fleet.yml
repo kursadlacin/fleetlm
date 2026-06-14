@@ -1,0 +1,69 @@
+name: dcgm_dev_fleet
+description: >
+  GPU fleet inventory for the local dev stack. GPU identities line up with
+  config/dev/gpu_pinning.dev.yml, and tensor activity reflects each model's
+  vLLM scenario so the bottleneck verdict (M3) reads correctly:
+    - node-01 gpu0  -> healthy 8b      (moderate tensor)
+    - node-01 gpu1/2 -> hw_bound 70b   (tensor pegged)
+    - node-02 gpu0  -> config_bound qwen (tensor LOW despite a long queue)
+    - node-02 gpu1  -> UNPINNED idle GPU (excluded from model rules)
+gpus:
+  - hostname: gpu-node-01
+    gpu: "0"
+    uuid: GPU-0000-8b
+    temp_c: 62
+    tensor_active: 0.55
+    gr_engine_active: 0.61
+    dram_active: 0.50
+    power_w: 330
+    vram_used_mib: 19000
+    vram_free_mib: 62000
+    ecc_sbe_total: 5          # correctable single-bit ECC — benign
+
+  - hostname: gpu-node-01
+    gpu: "1"
+    uuid: GPU-0001-70b
+    temp_c: 85
+    tensor_active: 0.94
+    gr_engine_active: 0.96
+    dram_active: 0.82
+    power_w: 690
+    vram_used_mib: 78000
+    vram_free_mib: 3000
+    clock_throttle_reasons: 64   # HW thermal throttle (this GPU runs at 85C)
+    ecc_sbe_total: 1
+
+  - hostname: gpu-node-01
+    gpu: "2"
+    uuid: GPU-0002-70b
+    temp_c: 83
+    tensor_active: 0.92
+    gr_engine_active: 0.95
+    dram_active: 0.80
+    power_w: 680
+    vram_used_mib: 77000
+    vram_free_mib: 4000
+    ecc_dbe_total: 2             # UNCORRECTABLE double-bit ECC — serious, drain this GPU
+
+  - hostname: gpu-node-02
+    gpu: "0"
+    uuid: GPU-0000-qwen
+    temp_c: 47
+    tensor_active: 0.12
+    gr_engine_active: 0.15
+    dram_active: 0.10
+    power_w: 180
+    vram_used_mib: 20000
+    vram_free_mib: 61000
+
+  - hostname: gpu-node-02
+    gpu: "1"
+    uuid: GPU-0001-idle
+    temp_c: 33
+    tensor_active: 0.0
+    gr_engine_active: 0.0
+    dram_active: 0.0
+    power_w: 90
+    vram_used_mib: 1000
+    vram_free_mib: 80000
+    clock_throttle_reasons: 1    # GPU_IDLE bit — benign, must NOT count as throttled

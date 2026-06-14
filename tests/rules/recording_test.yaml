@@ -1,0 +1,114 @@
+# promtool unit tests for the throughput/saturation recording rules.
+# Run via: ./scripts/validate.sh  (promtool test rules ...)
+#
+# These prove, with synthetic series and no live infra, that:
+#   1. throughput is computed at the right magnitude, and
+#   2. a vLLM instance RESTART (counter reset) never yields a negative/absurd
+#      rate — the restart-resilience requirement.
+
+rule_files:
+  - ../../prometheus/rules/recording.yml
+
+evaluation_interval: 1m
+
+tests:
+  # --- 1. throughput magnitude on a clean counter ramp (~30 tokens/s) ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:generation_tokens_total{model_name="llama", model="llama-8b", vllm_instance="a"}'
+        values: "0+1800x10"   # +1800 tokens/min => 30/s
+    promql_expr_test:
+      - expr: "(vllm_instance:generation_tokens:rate5m > bool 25)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+      - expr: "(vllm_instance:generation_tokens:rate5m < bool 40)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+
+  # --- 2. counter reset (instance restart) stays non-negative ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:generation_tokens_total{model_name="llama", model="llama-8b", vllm_instance="a"}'
+        values: "0+1800x5 0+1800x5"   # reset back to 0 at minute 6
+    promql_expr_test:
+      - expr: "(vllm_instance:generation_tokens:rate5m >= bool 0)"
+        eval_time: 8m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+
+  # --- 3. saturation passthroughs keep clean labels (incl. the raw `engine`
+  #        label real vLLM v1 always emits — it must be aggregated away) ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:num_requests_waiting{model_name="llama", engine="0", model="llama-8b", vllm_instance="a"}'
+        values: "40x10"
+      - series: 'vllm:kv_cache_usage_perc{model_name="llama", engine="0", model="llama-8b", vllm_instance="a"}'
+        values: "0.96x10"
+    promql_expr_test:
+      - expr: vllm_instance:requests_waiting:max
+        eval_time: 5m
+        exp_samples:
+          - labels: 'vllm_instance:requests_waiting:max{model="llama-8b", vllm_instance="a"}'
+            value: 40
+      - expr: "(vllm_instance:kv_cache_usage:ratio > bool 0.9)"
+        eval_time: 5m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+
+  # --- 4. multi-engine collapse: two raw series differing ONLY by `engine`
+  #        (as a data-parallel vLLM emits) must reduce to ONE derived series. ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:num_requests_waiting{model_name="llama", engine="0", model="llama-8b", vllm_instance="a"}'
+        values: "40x10"
+      - series: 'vllm:num_requests_waiting{model_name="llama", engine="1", model="llama-8b", vllm_instance="a"}'
+        values: "12x10"
+      - series: 'vllm:generation_tokens_total{model_name="llama", engine="0", model="llama-8b", vllm_instance="a"}'
+        values: "0+600x10"   # 10/s
+      - series: 'vllm:generation_tokens_total{model_name="llama", engine="1", model="llama-8b", vllm_instance="a"}'
+        values: "0+1200x10"  # 20/s
+    promql_expr_test:
+      # max collapses engines -> single series at the larger value (40, not 52).
+      - expr: vllm_instance:requests_waiting:max
+        eval_time: 5m
+        exp_samples:
+          - labels: 'vllm_instance:requests_waiting:max{model="llama-8b", vllm_instance="a"}'
+            value: 40
+      # sum collapses engines -> single series totalling both engines (~30/s).
+      - expr: "(vllm_instance:generation_tokens:rate5m > bool 25)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+
+  # --- 5. inter-token latency (TPOT) p99 from a histogram. All decode time lands
+  #        in the (0.05, 0.1] bucket, so p99 interpolates to ~0.0995s. Doubles as
+  #        proof that raw engine/model_name labels are aggregated away by the
+  #        `sum by (vllm_instance, model, le)` inside the quantile. ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:inter_token_latency_seconds_bucket{model_name="llama", engine="0", model="llama-8b", vllm_instance="a", le="0.01"}'
+        values: "0x10"
+      - series: 'vllm:inter_token_latency_seconds_bucket{model_name="llama", engine="0", model="llama-8b", vllm_instance="a", le="0.05"}'
+        values: "0x10"
+      - series: 'vllm:inter_token_latency_seconds_bucket{model_name="llama", engine="0", model="llama-8b", vllm_instance="a", le="0.1"}'
+        values: "0+100x10"
+      - series: 'vllm:inter_token_latency_seconds_bucket{model_name="llama", engine="0", model="llama-8b", vllm_instance="a", le="+Inf"}'
+        values: "0+100x10"
+    promql_expr_test:
+      - expr: "(vllm_instance:itl_seconds:p99_5m > bool 0.09)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1
+      - expr: "(vllm_instance:itl_seconds:p99_5m < bool 0.1)"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="llama-8b", vllm_instance="a"}'
+            value: 1

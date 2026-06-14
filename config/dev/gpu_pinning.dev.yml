@@ -1,0 +1,19 @@
+# DEV pinning — maps the 3 mock vLLM instances to mock GPUs (must match the
+# identities in mocks/scenarios/dcgm_dev_fleet.yml). Rendered into
+# prometheus/rules/pinning.yml by `make up-dev`.
+pinning:
+  - instance: llama3-8b-a
+    model: llama-3.1-8b-instruct
+    gpus:
+      - { hostname: gpu-node-01, gpu: "0", uuid: "GPU-0000-8b" }
+
+  - instance: llama3-70b-a
+    model: llama-3.1-70b-instruct
+    gpus:
+      - { hostname: gpu-node-01, gpu: "1", uuid: "GPU-0001-70b" }
+      - { hostname: gpu-node-01, gpu: "2", uuid: "GPU-0002-70b" }
+
+  - instance: qwen2-7b-a
+    model: qwen2.5-7b-instruct
+    gpus:
+      - { hostname: gpu-node-02, gpu: "0", uuid: "GPU-0000-qwen" }

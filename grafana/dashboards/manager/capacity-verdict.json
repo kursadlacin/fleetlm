@@ -1,0 +1,58 @@
+{
+  "uid": "llmobs-capacity-verdict",
+  "title": "Capacity Verdict (Manager)",
+  "tags": ["fleetlm", "manager"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "How to read this",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Each model below shows one of four plain verdicts, based on measured evidence (queue length, memory pressure, and **real GPU work**):\n\n- **🟢 Healthy** — spare capacity. No action needed.\n- **🔴 Needs more hardware** — the GPUs are genuinely maxed out and requests are queuing. More/upgraded GPUs would directly help.\n- **🟠 Memory limit** — the GPU memory (KV cache) is the wall; addressing it needs memory headroom or model/config changes.\n- **🟡 Tune configuration** — requests are queuing **even though the GPUs are not busy**. This is a settings problem, *not* a hardware shortage — buying hardware would NOT help."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Current verdict by model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 5 },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "Healthy — spare capacity", "color": "green", "index": 0 },
+              "1": { "text": "Needs more hardware", "color": "red", "index": 1 },
+              "2": { "text": "Memory limit", "color": "orange", "index": 2 },
+              "3": { "text": "Tune configuration (not hardware)", "color": "yellow", "index": 3 }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "max by (model) (bottleneck:state)", "legendFormat": "{{model}}", "instant": true }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Verdict trend (how often each model is constrained)",
+      "description": "Higher and more sustained = a stronger, evidence-backed case that the constraint is real.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 13 },
+      "fieldConfig": { "defaults": { "min": 0, "max": 3 } },
+      "targets": [
+        { "refId": "A", "expr": "max by (model) (bottleneck:state)", "legendFormat": "{{model}}" }
+      ]
+    }
+  ]
+}

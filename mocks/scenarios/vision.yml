@@ -1,0 +1,27 @@
+name: vision
+description: >
+  A multimodal/vision model (e.g. Qwen2-VL) under load. Same serving signals as a
+  healthy text model, PLUS a multimodal/encoder cache: images/items are queried
+  against the mm cache and a good fraction hit, so the vision encoder is skipped.
+  Drives the encoder-cache efficiency view (vllm:mm_cache_*). Verdict: Healthy.
+gauges:
+  requests_running: 6
+  requests_waiting: 0
+  kv_cache_usage: 0.5
+rates:
+  generation_tokens_per_s: 1200
+  prompt_tokens_per_s: 1500       # vision prompts are token-heavy (image tokens)
+  requests_per_s: 4
+  preemptions_per_s: 0
+cache:
+  prefix_hit_ratio: 0.35
+  mm_items_per_s: 8               # ~2 images/request at 4 req/s
+  mm_hit_ratio: 0.6               # 60% of images served from the encoder cache
+latency_means:
+  ttft_seconds: 0.25              # encoder adds to first-token latency
+  inter_token_latency_seconds: 0.015
+  e2e_latency_seconds: 2.0
+  queue_time_seconds: 0.02
+  prefill_time_seconds: 0.6       # prefill incl. (cache-missed) vision encode
+  decode_time_seconds: 1.0
+  inference_time_seconds: 1.6

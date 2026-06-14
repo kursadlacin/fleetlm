@@ -1,0 +1,25 @@
+# Reliability — was the request served, and was the model up at all?
+#
+# The AUTHORITATIVE error signal is the LiteLLM accounting exporter's
+# `litellm_errors_total` (from SpendLogs.status), because it catches upstream
+# failures (timeouts, 5xx, rate limits, auth) that vLLM's own metrics never see.
+# Error RATIO is computed inline where used (rate(litellm_errors_total)/
+# rate(litellm_requests_total)) — see the reliability dashboard and alerts.yml.
+#
+# These rules cover the two vLLM-side reliability signals:
+#  - availability: fraction of the last 5m the instance answered scrapes (up).
+#  - abort ratio: requests the engine started but the client cancelled — often a
+#    queue/latency symptom (users giving up), distinct from an upstream error.
+
+groups:
+  - name: vllm_reliability
+    interval: 30s
+    rules:
+      - record: vllm_instance:availability:ratio5m
+        expr: avg_over_time(up{job="vllm"}[5m])
+
+      - record: vllm_instance:abort:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:request_success_total{finished_reason="abort"}[5m]))
+          /
+          sum by (vllm_instance, model) (rate(vllm:request_success_total[5m]))

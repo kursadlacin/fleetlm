@@ -1,0 +1,186 @@
+# Recording rules — derived series used by dashboards and alerts.
+#
+# Naming: <level>:<metric>:<operation>. Everything is aggregated by
+# (vllm_instance, model) — the clean target labels gen-targets injects — so raw
+# vLLM `model_name` cardinality never leaks into derived series.
+#
+# All throughput is rate()-based and therefore resilient to the counter resets
+# that happen when a vLLM instance restarts (see tests/rules/recording_test.yaml).
+
+groups:
+  - name: vllm_throughput
+    interval: 30s
+    rules:
+      - record: vllm_instance:generation_tokens:rate5m
+        expr: sum by (vllm_instance, model) (rate(vllm:generation_tokens_total[5m]))
+      - record: vllm_instance:prompt_tokens:rate5m
+        expr: sum by (vllm_instance, model) (rate(vllm:prompt_tokens_total[5m]))
+      - record: vllm_instance:requests_completed:rate5m
+        expr: sum by (vllm_instance, model) (rate(vllm:request_success_total[5m]))
+
+  - name: vllm_latency
+    interval: 30s
+    rules:
+      - record: vllm_instance:ttft_seconds:p99_5m
+        expr: >
+          histogram_quantile(0.99, sum by (vllm_instance, model, le)
+            (rate(vllm:time_to_first_token_seconds_bucket[5m])))
+      - record: vllm_instance:e2e_seconds:p99_5m
+        expr: >
+          histogram_quantile(0.99, sum by (vllm_instance, model, le)
+            (rate(vllm:e2e_request_latency_seconds_bucket[5m])))
+      - record: vllm_instance:queue_seconds:p99_5m
+        expr: >
+          histogram_quantile(0.99, sum by (vllm_instance, model, le)
+            (rate(vllm:request_queue_time_seconds_bucket[5m])))
+      # Inter-token latency (a.k.a. TPOT / time-per-output-token): the decode speed
+      # the user *feels* while a response streams — a separate story from TTFT (the
+      # wait before the first token). vLLM v0 called this
+      # time_per_output_token_seconds; the canonical name lives in metrics_map.yml.
+      - record: vllm_instance:itl_seconds:p99_5m
+        expr: >
+          histogram_quantile(0.99, sum by (vllm_instance, model, le)
+            (rate(vllm:inter_token_latency_seconds_bucket[5m])))
+      # p95 variants (the more common SLO percentile alongside p99).
+      - record: vllm_instance:ttft_seconds:p95_5m
+        expr: >
+          histogram_quantile(0.95, sum by (vllm_instance, model, le)
+            (rate(vllm:time_to_first_token_seconds_bucket[5m])))
+      - record: vllm_instance:e2e_seconds:p95_5m
+        expr: >
+          histogram_quantile(0.95, sum by (vllm_instance, model, le)
+            (rate(vllm:e2e_request_latency_seconds_bucket[5m])))
+      - record: vllm_instance:queue_seconds:p95_5m
+        expr: >
+          histogram_quantile(0.95, sum by (vllm_instance, model, le)
+            (rate(vllm:request_queue_time_seconds_bucket[5m])))
+      - record: vllm_instance:itl_seconds:p95_5m
+        expr: >
+          histogram_quantile(0.95, sum by (vllm_instance, model, le)
+            (rate(vllm:inter_token_latency_seconds_bucket[5m])))
+
+  - name: vllm_saturation
+    interval: 30s
+    rules:
+      - record: vllm_instance:kv_cache_usage:ratio
+        expr: max by (vllm_instance, model) (vllm:kv_cache_usage_perc)
+      - record: vllm_instance:requests_waiting:max
+        expr: max by (vllm_instance, model) (vllm:num_requests_waiting)
+      # Average queue depth across engines — for "avg queue at hour X" panels
+      # (the dashboard time-averages this with avg_over_time over the window).
+      - record: vllm_instance:requests_waiting:avg
+        expr: avg by (vllm_instance, model) (vllm:num_requests_waiting)
+      - record: vllm_instance:requests_running:max
+        expr: max by (vllm_instance, model) (vllm:num_requests_running)
+      - record: vllm_instance:requests_running:avg
+        expr: avg by (vllm_instance, model) (vllm:num_requests_running)
+
+  # GPU <-> model bridge. DCGM metrics carry no model label; we attach it by
+  # joining on (Hostname, gpu) with the generated `model_gpu` info-metric
+  # (prometheus/rules/pinning.yml, from config/gpu_pinning.yml). If pinning is
+  # empty/undefined, model_gpu has no series and these rules simply produce
+  # nothing — no error, panels show "pinning not defined".
+  - name: gpu_model_bridge
+    interval: 30s
+    rules:
+      - record: model:gpu_tensor_active:max
+        expr: >
+          max by (model, vllm_instance) (
+            DCGM_FI_PROF_PIPE_TENSOR_ACTIVE
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+      # HBM memory-bandwidth activity per model. The discriminator for "compute-
+      # bound vs memory-bandwidth-bound": high dram_active with LOW tensor_active
+      # = bandwidth-bound (decode-heavy) — more tensor FLOPs won't help. Optional
+      # DCP metric: empty where DCGM doesn't export it (no error).
+      - record: model:gpu_dram_active:max
+        expr: >
+          max by (model, vllm_instance) (
+            DCGM_FI_PROF_DRAM_ACTIVE
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+      # Graphics/compute-engine activity — a cross-check on tensor-pipe activity.
+      # tensor_active alone can mislead (e.g. memory-bound kernels keep the SMs busy
+      # without lighting the tensor cores); a high gr_engine with low tensor_active
+      # is exactly that signature.
+      - record: model:gpu_gr_engine_active:max
+        expr: >
+          max by (model, vllm_instance) (
+            DCGM_FI_PROF_GR_ENGINE_ACTIVE
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+      # Compute-headroom CEILING: the fraction of tensor-compute sitting idle while
+      # the instance is under load. It is the UPPER BOUND on what a more compute-
+      # efficient engine/config could reclaim — NOT a prediction for any specific
+      # engine (you can't observe TensorRT/SGLang from vLLM data; run a real A/B for
+      # that). Load-gated: with no queue/running work it produces nothing, so it
+      # never implies a "free win" during idle hours. Needs GPU pinning.
+      - record: model:compute_idle_fraction:ratio
+        expr: >
+          clamp_min(1 - model:gpu_tensor_active:max, 0)
+          and on (vllm_instance, model)
+          (vllm_instance:requests_running:max + vllm_instance:requests_waiting:max > 0)
+      - record: model:gpu_temp_celsius:max
+        expr: >
+          max by (model, vllm_instance) (
+            DCGM_FI_DEV_GPU_TEMP
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+      - record: model:gpu_power_watts:sum
+        expr: >
+          sum by (model, vllm_instance) (
+            DCGM_FI_DEV_POWER_USAGE
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+      # DCGM reports framebuffer memory in MiB; multiply by 1024*1024 so the
+      # `_bytes` series (and the Grafana "bytes" unit that renders it) is honest.
+      - record: model:vram_used_bytes:sum
+        expr: >
+          sum by (model, vllm_instance) (
+            DCGM_FI_DEV_FB_USED
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+          * 1048576
+      # Tightest free-VRAM headroom across the model's GPUs (min, not sum: a model
+      # only fits where its *worst* GPU has room). Answers "can another model land
+      # on this hardware?" — capacity-planning evidence. MiB -> bytes like above.
+      - record: model:vram_free_bytes:min
+        expr: >
+          min by (model, vllm_instance) (
+            DCGM_FI_DEV_FB_FREE
+            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+          * 1048576
+
+  # Efficiency / counterfactual signals — "what would have been better, looking
+  # back?". These are MEASURED realized savings/costs (not hypothetical), so the
+  # retrospective is defensible. Each is rate()-based and engine-collapsed. See
+  # grafana/dashboards/engineer/efficiency-retrospective.json.
+  - name: vllm_efficiency
+    interval: 30s
+    rules:
+      # Fraction of prompt (prefill) tokens served from the prefix cache, i.e. the
+      # share of prefill token-work prefix caching ALREADY saved us. (caching is on
+      # by default in v1, so this is the realized benefit, not a guess.) clamp_min
+      # keeps it 0/0 -> 0 instead of NaN when there is no traffic.
+      - record: vllm_instance:prefix_cache_hit_ratio:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:prompt_tokens_cached_total[5m]))
+          /
+          clamp_min(sum by (vllm_instance, model) (rate(vllm:prompt_tokens_total[5m])), 1)
+      # Prompt tokens/s whose prefill recompute prefix caching avoided (measured).
+      - record: vllm_instance:prompt_tokens_cache_saved:rate5m
+        expr: sum by (vllm_instance, model) (rate(vllm:prompt_tokens_cached_total[5m]))
+      # Multimodal/encoder cache hit ratio — for vision models, the share of image
+      # items that skipped the vision encoder. Empty/zero for text models.
+      - record: vllm_instance:mm_cache_hit_ratio:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:mm_cache_hits_total[5m]))
+          /
+          clamp_min(sum by (vllm_instance, model) (rate(vllm:mm_cache_queries_total[5m])), 1)
+      # Preemptions/s — requests evicted under KV pressure and recomputed. A high
+      # rate is the fingerprint of KV-bound waste (distinguishes KV- from config-
+      # bound, which has ~0 preemptions because KV is not full).
+      - record: vllm_instance:preemptions:rate5m
+        expr: sum by (vllm_instance, model) (rate(vllm:num_preemptions_total[5m]))
+      # Share of inference (RUNNING) time spent in PREFILL vs DECODE. High prefill
+      # fraction -> chunked-prefill / disaggregation candidate; high decode -> the
+      # workload is generation-bound. Uses histogram _sum (total seconds).
+      - record: vllm_instance:prefill_time_fraction:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:request_prefill_time_seconds_sum[5m]))
+          /
+          clamp_min(sum by (vllm_instance, model) (rate(vllm:request_inference_time_seconds_sum[5m])), 1)

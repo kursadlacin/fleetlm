@@ -1,0 +1,26 @@
+# GPU pinning map: which model/instance is pinned to which physical GPUs.
+#
+# WHY THIS EXISTS: DCGM metrics are keyed by (Hostname, gpu, UUID) while vLLM
+# serving metrics are keyed by model. They share NO common label, so GPU
+# temperature/activity cannot be correlated with a model without this bridge.
+#
+# This map is rendered into a `model_gpu{model,Hostname,gpu}=1` info-metric
+# (run `make gen-targets`), which recording rules join against. Update it when
+# you re-pin a model to different GPUs (rare). The system runs fine while this
+# is empty — GPU↔model panels simply show "pinning not defined".
+#
+# Match `instance`/`model` to entries in vllm_targets.yml. `Hostname` and `gpu`
+# MUST match the labels your DCGM exporter emits (check its /metrics output);
+# `uuid` is informational/documentation only.
+
+pinning:
+  - instance: llama3-8b-a
+    model: llama-3.1-8b-instruct
+    gpus:
+      - { hostname: gpu-node-01, gpu: "0", uuid: "GPU-aaaaaaaa-0000-0000-0000-000000000000" }
+
+  - instance: llama3-70b-a
+    model: llama-3.1-70b-instruct
+    gpus:
+      - { hostname: gpu-node-01, gpu: "1", uuid: "GPU-bbbbbbbb-0000-0000-0000-000000000000" }
+      - { hostname: gpu-node-01, gpu: "2", uuid: "GPU-cccccccc-0000-0000-0000-000000000000" }

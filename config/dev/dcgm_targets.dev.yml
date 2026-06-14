@@ -1,0 +1,4 @@
+# DEV DCGM target — the dcgm-mock container (docker-compose.dev.yml).
+targets:
+  - host: dcgm-mock
+    port: 9400

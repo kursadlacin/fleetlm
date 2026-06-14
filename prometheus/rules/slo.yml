@@ -1,0 +1,45 @@
+# SLO / goodput recording rules — "are we keeping our latency promise?".
+#
+# Percentiles (recording.yml) tell you the tail; these tell you the SHARE of
+# requests that actually met the SLO — the honest user-experience number and the
+# strongest argument to a manager ("we serve 98.7% of requests within target").
+#
+# Each rule is the fraction of requests over the last 5m whose latency was <= the
+# SLO target, computed directly from the histogram's cumulative bucket at that
+# boundary. Idle (no traffic) -> 0/0 -> NaN -> a gap in the graph (intentional:
+# never a fake "0% met SLO" during quiet hours).
+#
+# SLO TARGETS (tune for your fleet — this rule file is the single source, same
+# convention as bottleneck.yml/efficiency.yml). Each target MUST equal a histogram
+# bucket boundary (`le`) your vLLM emits, otherwise the share is approximate:
+#   ttft  <= 1s      first-token wait (chat responsiveness)   le ~ 1 / 1.0
+#   queue <= 0.5s    time spent waiting to be admitted        le="0.5"   (your #1 concern)
+#   tpot  <= 0.05s   inter-token latency / decode smoothness  le="0.05"
+#
+# GOTCHA: Prometheus formats a WHOLE-number bucket bound as "1.0" (not "1"), but
+# some client versions emit "1" — so whole-number targets use a regex matcher
+# `le=~"1(\\.0)?"` that tolerates BOTH. (The dot is escaped `\\.`; PromQL rejects a
+# bare `\.` as an unknown escape.) Fractional bounds (0.5, 0.05) are unambiguous.
+# If you change a target to another whole number, regex it the same way.
+
+groups:
+  - name: vllm_slo
+    interval: 30s
+    rules:
+      - record: vllm_instance:ttft_slo:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:time_to_first_token_seconds_bucket{le=~"1(\\.0)?"}[5m]))
+          /
+          sum by (vllm_instance, model) (rate(vllm:time_to_first_token_seconds_count[5m]))
+
+      - record: vllm_instance:queue_slo:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:request_queue_time_seconds_bucket{le="0.5"}[5m]))
+          /
+          sum by (vllm_instance, model) (rate(vllm:request_queue_time_seconds_count[5m]))
+
+      - record: vllm_instance:tpot_slo:ratio5m
+        expr: >
+          sum by (vllm_instance, model) (rate(vllm:inter_token_latency_seconds_bucket{le="0.05"}[5m]))
+          /
+          sum by (vllm_instance, model) (rate(vllm:inter_token_latency_seconds_count[5m]))

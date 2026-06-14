@@ -1,0 +1,66 @@
+{
+  "uid": "llmobs-fleet-overview",
+  "title": "Fleet Overview (Manager)",
+  "tags": ["fleetlm", "manager"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Models online",
+      "description": "How many model servers are currently up and serving.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "count(up{job=\"vllm\"} == 1)", "instant": true } ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Total request rate (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "sum(rate(litellm_requests_total[5m]))" } ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Capacity verdict by model",
+      "description": "Plain-language verdict per model. Yellow = a settings problem (hardware would NOT help); red = genuinely needs more hardware.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": {
+        "0": { "text": "Healthy", "color": "green", "index": 0 },
+        "1": { "text": "Needs hardware", "color": "red", "index": 1 },
+        "2": { "text": "Memory limit", "color": "orange", "index": 2 },
+        "3": { "text": "Tune config", "color": "yellow", "index": 3 }
+      } } ] } },
+      "targets": [ { "refId": "A", "expr": "max by (model) (bottleneck:state)", "legendFormat": "{{model}}", "instant": true } ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Usage by team (req/s)",
+      "description": "Who is driving the load.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "custom": { "stacking": { "mode": "normal" } } } },
+      "targets": [ { "refId": "A", "expr": "sum by (team) (rate(litellm_requests_total[5m]))", "legendFormat": "{{team}}" } ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Spend by team (USD/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "custom": { "stacking": { "mode": "normal" } } } },
+      "targets": [ { "refId": "A", "expr": "sum by (team) (rate(litellm_spend_usd_total[5m]))", "legendFormat": "{{team}}" } ]
+    }
+  ]
+}

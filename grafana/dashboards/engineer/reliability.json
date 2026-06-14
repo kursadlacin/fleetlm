@@ -1,0 +1,110 @@
+{
+  "uid": "llmobs-reliability",
+  "title": "Reliability — Errors & Availability (Engineer)",
+  "tags": ["llm-observer", "engineer", "reliability"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "description": "Error rate (authoritative, from LiteLLM status) + vLLM availability and abort ratio. Error ratio = failed/total requests; gaps = no traffic.",
+  "templating": {
+    "list": [
+      {
+        "name": "vllm_instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm:num_requests_running, vllm_instance)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      },
+      {
+        "name": "model",
+        "label": "Model (LiteLLM)",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(litellm_requests_total, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Availability (worst instance, last 5m)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 0.99 }, { "color": "green", "value": 0.999 } ] } } },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "min(vllm_instance:availability:ratio5m{vllm_instance=~\"$vllm_instance\"})" } ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Fleet error rate (now)",
+      "description": "Failed / total LiteLLM requests across the fleet. From the status column — catches upstream failures vLLM never sees.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.02 }, { "color": "red", "value": 0.05 } ] } } },
+      "options": { "colorMode": "background", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "sum(rate(litellm_errors_total{model=~\"$model\"}[5m])) / sum(rate(litellm_requests_total{model=~\"$model\"}[5m]))" } ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total failed requests",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "sum(litellm_errors_total{model=~\"$model\"})" } ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Error rate by consumer",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 } },
+      "targets": [ { "refId": "A", "expr": "sum by (key_alias) (rate(litellm_errors_total{model=~\"$model\"}[5m])) / sum by (key_alias) (rate(litellm_requests_total{model=~\"$model\"}[5m]))", "legendFormat": "{{key_alias}}" } ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Error rate by model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 } },
+      "targets": [ { "refId": "A", "expr": "sum by (model) (rate(litellm_errors_total{model=~\"$model\"}[5m])) / sum by (model) (rate(litellm_requests_total{model=~\"$model\"}[5m]))", "legendFormat": "{{model}}" } ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "vLLM availability over time",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [ { "refId": "A", "expr": "vllm_instance:availability:ratio5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" } ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "vLLM abort ratio (clients giving up — often a queue symptom)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 } },
+      "targets": [ { "refId": "A", "expr": "vllm_instance:abort:ratio5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" } ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Cumulative failures by consumer / model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+      "targets": [ { "refId": "A", "expr": "litellm_errors_total{model=~\"$model\"} > 0", "instant": true, "format": "table" } ]
+    }
+  ]
+}

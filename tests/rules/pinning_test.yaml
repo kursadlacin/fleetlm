@@ -1,0 +1,96 @@
+# promtool unit tests for the GPU<->model bridge (gpu_model_bridge group in
+# recording.yml). model_gpu is supplied here as an input series, exactly as the
+# generated prometheus/rules/pinning.yml would emit it.
+#
+# Proves offline that: (1) DCGM metrics get attributed to the correct model via
+# the (Hostname,gpu) join, (2) unpinned GPUs are excluded, (3) with no pinning
+# the bridge produces nothing (no error).
+
+rule_files:
+  - ../../prometheus/rules/recording.yml
+
+evaluation_interval: 1m
+
+tests:
+  # --- 1. join attributes GPU activity to the right model ---
+  - interval: 1m
+    input_series:
+      # model_gpu info-metric (as gen-targets renders it)
+      - series: 'model_gpu{model="llama-70b", vllm_instance="i70", Hostname="node-01", gpu="1"}'
+        values: "1x5"
+      - series: 'model_gpu{model="llama-70b", vllm_instance="i70", Hostname="node-01", gpu="2"}'
+        values: "1x5"
+      - series: 'model_gpu{model="qwen", vllm_instance="iq", Hostname="node-02", gpu="0"}'
+        values: "1x5"
+      # DCGM tensor activity (note the last one is on an UNPINNED gpu)
+      - series: 'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "0.94x5"
+      - series: 'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname="node-01", gpu="2", UUID="u2"}'
+        values: "0.90x5"
+      - series: 'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname="node-02", gpu="0", UUID="u3"}'
+        values: "0.12x5"
+      - series: 'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname="node-02", gpu="9", UUID="u9"}'
+        values: "0.77x5"
+      # DCGM power for the 70b GPUs only
+      - series: 'DCGM_FI_DEV_POWER_USAGE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "690x5"
+      - series: 'DCGM_FI_DEV_POWER_USAGE{Hostname="node-01", gpu="2", UUID="u2"}'
+        values: "680x5"
+      # DCGM graphics-engine activity (one GPU busy, one idle) for the 70b model
+      - series: 'DCGM_FI_PROF_GR_ENGINE_ACTIVE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "0.80x5"
+      - series: 'DCGM_FI_PROF_GR_ENGINE_ACTIVE{Hostname="node-01", gpu="2", UUID="u2"}'
+        values: "0.50x5"
+      # DCGM free framebuffer (MiB) — gpu="2" is the tighter of the two
+      - series: 'DCGM_FI_DEV_FB_FREE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "12000x5"
+      - series: 'DCGM_FI_DEV_FB_FREE{Hostname="node-01", gpu="2", UUID="u2"}'
+        values: "8000x5"
+      # DCGM HBM bandwidth — high on both 70b GPUs (decode is memory-bound)
+      - series: 'DCGM_FI_PROF_DRAM_ACTIVE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "0.85x5"
+      - series: 'DCGM_FI_PROF_DRAM_ACTIVE{Hostname="node-01", gpu="2", UUID="u2"}'
+        values: "0.78x5"
+    promql_expr_test:
+      # Max tensor across each model's GPUs; the unpinned gpu="9" is excluded.
+      - expr: model:gpu_tensor_active:max
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:gpu_tensor_active:max{model="llama-70b", vllm_instance="i70"}'
+            value: 0.94
+          - labels: 'model:gpu_tensor_active:max{model="qwen", vllm_instance="iq"}'
+            value: 0.12
+      # Power summed across the model's GPUs (690 + 680).
+      - expr: model:gpu_power_watts:sum
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:gpu_power_watts:sum{model="llama-70b", vllm_instance="i70"}'
+            value: 1370
+      # Max graphics-engine across the model's GPUs (0.80 vs 0.50 -> 0.80).
+      - expr: model:gpu_gr_engine_active:max
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:gpu_gr_engine_active:max{model="llama-70b", vllm_instance="i70"}'
+            value: 0.8
+      # Max HBM bandwidth across the model's GPUs (0.85 vs 0.78 -> 0.85).
+      - expr: model:gpu_dram_active:max
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:gpu_dram_active:max{model="llama-70b", vllm_instance="i70"}'
+            value: 0.85
+      # Tightest free VRAM across the model's GPUs (min 8000 MiB -> bytes).
+      - expr: model:vram_free_bytes:min
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:vram_free_bytes:min{model="llama-70b", vllm_instance="i70"}'
+            value: 8388608000
+
+  # --- 2. no pinning -> bridge yields nothing (no error) ---
+  - interval: 1m
+    input_series:
+      - series: 'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname="node-01", gpu="1", UUID="u1"}'
+        values: "0.94x5"
+    promql_expr_test:
+      - expr: model:gpu_tensor_active:max
+        eval_time: 3m
+        exp_samples: []

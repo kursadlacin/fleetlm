@@ -1,0 +1,84 @@
+# fleetlm — base stack.
+#
+# This file defines the always-present monitoring core. The local-dev profile
+# (mocks, accounting exporter, seeded LiteLLM Postgres, MailHog) is layered in
+# at later milestones via additional services / docker-compose.test.yml so the
+# whole thing runs with NO real GPU. Pin image tags via a .env file for
+# air-gapped reproducibility (images moved with `docker save`/`load`).
+
+# Compose project name — keeps resource names (fleetlm-prometheus-1, …) on-brand
+# regardless of the on-disk folder name.
+name: fleetlm
+
+services:
+  prometheus:
+    image: ${PROM_IMAGE:-prom/prometheus:latest}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # How long the metrics DB keeps data. vLLM/GPU metrics are AGGREGATES, so
+      # they do NOT grow with request count — a few thousand series, ~hundreds of
+      # MB even at 1.5M requests/month. 90d covers month-over-month comparisons
+      # comfortably; raise PROM_RETENTION (e.g. 180d/365d) as disk allows.
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-90d}
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/file_sd:/etc/prometheus/file_sd:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:latest}
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GF_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      # Read-only SpendLogs datasource (deep analytics). Defaults target the dev
+      # seed postgres; overlays/prod override the host. Use a SELECT-only user.
+      - LITELLM_PG_HOST=${LITELLM_PG_HOST:-postgres}
+      - LITELLM_PG_PORT=${LITELLM_PG_PORT:-5432}
+      - LITELLM_PG_DB=${LITELLM_PG_DB:-litellm}
+      - LITELLM_PG_USER=${LITELLM_PG_USER:-litellm}
+      - LITELLM_PG_PASSWORD=${LITELLM_PG_PASSWORD:-litellm}
+      - LITELLM_PG_SSLMODE=${LITELLM_PG_SSLMODE:-disable}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:latest}
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro   # config + templates/
+    ports:
+      - "9093:9093"
+    restart: unless-stopped
+
+  # LiteLLM accounting exporter — a real production component. In prod, set
+  # LITELLM_DB_DSN (a read-only DSN) via a root .env file or the shell. The
+  # default points at the dev `postgres` service (docker-compose.dev.yml).
+  litellm-accounting-exporter:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["llm-acct-exporter"]
+    environment:
+      LITELLM_DB_DSN: ${LITELLM_DB_DSN:-postgresql://litellm:litellm@postgres:5432/litellm}
+      ACCT_WINDOW_SECONDS: ${ACCT_WINDOW_SECONDS:-300}
+      ACCT_EXPORTER_PORT: "9105"
+      ACCT_HASH_DISPLAY_CHARS: ${ACCT_HASH_DISPLAY_CHARS:-12}
+    restart: unless-stopped
+
+volumes:
+  # DURABLE metrics database (Prometheus TSDB) — survives `make down`/restarts.
+  # Only `make down-clean` (docker compose down -v) deletes it. Don't wipe it.
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,8 @@
+# DCGM exporter scrape targets — one entry per GPU node. The DCGM exporter is
+# already installed on your fleet; point at its /metrics port (default 9400).
+# Rendered into prometheus/file_sd/dcgm.json by `make gen-targets`.
+targets:
+  - host: gpu-node-01
+    port: 9400
+  - host: gpu-node-02
+    port: 9400

@@ -1,0 +1,118 @@
+{
+  "uid": "llmobs-time-analysis",
+  "title": "Time-based Load Analysis (Engineer)",
+  "tags": ["fleetlm", "engineer", "time"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "time": { "from": "now-7d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "vllm_instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm_instance:requests_waiting:max, vllm_instance)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "heatmap",
+      "title": "Queue depth over time (when does the queue build?)",
+      "description": "Brighter / higher bands during certain hours reveal the periods that need the most capacity.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 0 },
+      "options": { "calculate": true },
+      "targets": [
+        { "refId": "A", "expr": "sum by (vllm_instance) (vllm_instance:requests_waiting:max{vllm_instance=~\"$vllm_instance\"})", "format": "time_series" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Queue depth trend",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_waiting:max{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Throughput trend (tokens/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:generation_tokens:rate5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Request completion rate (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 17 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_completed:rate5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "Window summary (set the time range to your window of interest)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 25 }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Avg queue depth (range)",
+      "description": "Average requests-waiting over the selected time range. Set the range (e.g. a specific day's 11:00-11:30) to answer 'how queued were we then'.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 5, "x": 0, "y": 26 },
+      "targets": [ { "refId": "A", "expr": "avg(avg_over_time(vllm_instance:requests_waiting:avg{vllm_instance=~\"$vllm_instance\"}[$__range]))" } ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Processed (range)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 5, "x": 5, "y": 26 },
+      "targets": [ { "refId": "A", "expr": "sum(increase(vllm:request_success_total{vllm_instance=~\"$vllm_instance\"}[$__range]))" } ]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "p95 e2e latency (range, last)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 5, "x": 10, "y": 26 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [ { "refId": "A", "expr": "max(max_over_time(vllm_instance:e2e_seconds:p95_5m{vllm_instance=~\"$vllm_instance\"}[$__range]))" } ]
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Max concurrent (range)",
+      "description": "Peak requests being processed at once (vLLM num_requests_running).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 5, "x": 15, "y": 26 },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "red" } } },
+      "targets": [ { "refId": "A", "expr": "max(max_over_time(vllm_instance:requests_running:max{vllm_instance=~\"$vllm_instance\"}[$__range]))" } ]
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Mean concurrent (range)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 26 },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } },
+      "targets": [ { "refId": "A", "expr": "avg(avg_over_time(vllm_instance:requests_running:avg{vllm_instance=~\"$vllm_instance\"}[$__range]))" } ]
+    }
+  ]
+}

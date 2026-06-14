@@ -1,0 +1,54 @@
+# Bottleneck verdict — the core diagnostic. Combines queue depth, KV cache, and
+# REAL GPU tensor activity into one classification per (model, vllm_instance),
+# so "is this a hardware wall or a config/tuning problem?" is answerable at a
+# glance and defensibly.
+#
+# THRESHOLDS (tune for your fleet — this rule file is the single source):
+#   queue_warn  = 5     requests_waiting above this  => under pressure
+#   kv_high     = 0.90  kv_cache_usage at/above this => KV nearly full
+#   tensor_high = 0.70  tensor_active at/above this  => GPU genuinely busy
+#
+# Truth table (only meaningful once a queue exists):
+#   queue<=warn                                        -> Healthy        state 0
+#   queue>warn & kv>=kv_high & tensor>=tensor_high      -> HW-bound       state 1
+#   queue>warn & kv>=kv_high & tensor< tensor_high      -> KV/memory-bound state 2
+#   queue>warn & kv< kv_high                            -> Config-bound   state 3
+#
+# The hw/kv distinction needs GPU pinning (model:gpu_tensor_active:max). Without
+# pinning you still get Healthy / Config-bound; the saturated case can't be split
+# hw-vs-kv without the GPU correlation.
+#
+# Indicators are bool-comparison PRODUCTS, so each is exactly 1 when its state
+# holds and 0 otherwise, and they are mutually exclusive by construction.
+
+groups:
+  - name: bottleneck
+    interval: 30s
+    rules:
+      - record: bottleneck:healthy
+        expr: (vllm_instance:requests_waiting:max <= bool 5)
+
+      - record: bottleneck:config_bound
+        expr: >
+          (vllm_instance:requests_waiting:max > bool 5)
+          * (vllm_instance:kv_cache_usage:ratio < bool 0.90)
+
+      - record: bottleneck:hw_bound
+        expr: >
+          (vllm_instance:requests_waiting:max > bool 5)
+          * (vllm_instance:kv_cache_usage:ratio >= bool 0.90)
+          * (model:gpu_tensor_active:max >= bool 0.70)
+
+      - record: bottleneck:kv_bound
+        expr: >
+          (vllm_instance:requests_waiting:max > bool 5)
+          * (vllm_instance:kv_cache_usage:ratio >= bool 0.90)
+          * (model:gpu_tensor_active:max < bool 0.70)
+
+      # Single numeric verdict for stat panels / manager value-mappings:
+      # 0 Healthy · 1 HW-bound · 2 KV-bound · 3 Config-bound.
+      - record: bottleneck:state
+        expr: >
+          (1 * bottleneck:hw_bound)
+          + (2 * bottleneck:kv_bound)
+          + (3 * bottleneck:config_bound)

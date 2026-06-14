@@ -1,0 +1,46 @@
+# Prometheus scrape + rules config.
+#
+# vLLM targets are discovered from a file rendered by `make gen-targets`
+# (config/vllm_targets.yml -> prometheus/file_sd/vllm.json), so adding a model
+# never means editing this file. DCGM and the accounting exporter are scraped
+# directly. All rate/throughput math uses rate()/increase() so it survives
+# vLLM counter resets on instance restart.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # --- vLLM serving metrics (one target per instance, default endpoint ON) ---
+  # Targets come from `make gen-targets`, which writes per-instance `model` and
+  # `vllm_instance` labels directly into the file_sd JSON (no relabeling needed).
+  - job_name: vllm
+    metrics_path: /metrics
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/vllm.json"]
+    # If you run an OLDER vLLM whose metric names differ from config/metrics_map.yml,
+    # normalise them to canonical here instead of editing every rule/dashboard:
+    # metric_relabel_configs:
+    #   - source_labels: [__name__]
+    #     regex: 'vllm:time_per_output_token_seconds(.*)'
+    #     target_label: __name__
+    #     replacement: 'vllm:inter_token_latency_seconds$1'
+
+  # --- GPU physical metrics (DCGM exporter, already installed in your fleet) ---
+  # Targets come from config/dcgm_targets.yml via `make gen-targets`.
+  - job_name: dcgm
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/dcgm.json"]
+
+  # --- LiteLLM accounting exporter (this project, always part of the stack) ---
+  - job_name: litellm_accounting
+    static_configs:
+      - targets: ["litellm-accounting-exporter:9105"]

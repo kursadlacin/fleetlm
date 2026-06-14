@@ -1,0 +1,25 @@
+name: config_bound
+description: >
+  A tuning problem, not a hardware one. Queue is long, yet KV cache and GPU
+  tensor activity are both LOW — the scheduler is admitting too few requests
+  (max_num_seqs / max_num_batched_tokens / concurrency too low). Verdict:
+  "Config-bound — tune scheduler limits".
+gauges:
+  requests_running: 2
+  requests_waiting: 30
+  kv_cache_usage: 0.25
+rates:
+  generation_tokens_per_s: 450
+  prompt_tokens_per_s: 200
+  requests_per_s: 2
+  preemptions_per_s: 0          # KV is LOW -> nothing is evicted (vs kv_bound)
+cache:
+  prefix_hit_ratio: 0.2
+latency_means:
+  ttft_seconds: 1.5
+  inter_token_latency_seconds: 0.02
+  e2e_latency_seconds: 5.0
+  queue_time_seconds: 4.5
+  prefill_time_seconds: 0.8
+  decode_time_seconds: 4.0
+  inference_time_seconds: 5.0

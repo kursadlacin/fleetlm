@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fleetlm"
+version = "0.1.0"
+description = "On-prem observability layer for vLLM instances, LiteLLM accounting and GPU fleet"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = [
+    "PyYAML>=6.0",
+]
+
+# Heavier deps only needed by the accounting exporter (DB access + metrics).
+# Kept optional so mocks and unit tests stay dependency-light and air-gap friendly.
+[project.optional-dependencies]
+exporter = [
+    "prometheus-client>=0.19",
+    "psycopg[binary]>=3.1",
+]
+dev = [
+    "pytest>=7.0",
+    "jsonschema>=4.0",
+    "prometheus-client>=0.19",
+]
+
+[project.scripts]
+vllm-mock = "fleetlm.mocks.vllm.app:main"
+dcgm-mock = "fleetlm.mocks.dcgm.app:main"
+gen-targets = "fleetlm.pinning.gen_targets:main"
+llm-acct-exporter = "fleetlm.accounting.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Rules/integration are exercised via validate.sh (promtool / docker), not plain pytest.
+addopts = "-q --ignore=tests/integration"
+filterwarnings = ["error"]

@@ -1,0 +1,2 @@
+# Rendered target files (vllm.json, model_gpu.json) land here via `make gen-targets`.
+# They are git-ignored; this file just keeps the directory in the tree.

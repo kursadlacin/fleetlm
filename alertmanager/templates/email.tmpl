@@ -1,0 +1,20 @@
+{{ define "email.subject" -}}
+[fleetlm] {{ .Status | toUpper }} — {{ .CommonLabels.alertname }} ({{ .Alerts | len }})
+{{- end }}
+
+{{ define "email.body" -}}
+<h2>fleetlm alert: {{ .CommonLabels.alertname }}</h2>
+<p>Status: <b>{{ .Status | toUpper }}</b></p>
+<table border="1" cellpadding="6" cellspacing="0">
+  <tr><th>Instance</th><th>Model</th><th>Severity</th><th>Summary</th></tr>
+  {{ range .Alerts }}
+  <tr>
+    <td>{{ .Labels.vllm_instance }}</td>
+    <td>{{ .Labels.model }}</td>
+    <td>{{ .Labels.severity }}</td>
+    <td>{{ .Annotations.summary }}<br/><small>{{ .Annotations.description }}</small></td>
+  </tr>
+  {{ end }}
+</table>
+<p><small>Sent by fleetlm Alertmanager.</small></p>
+{{- end }}

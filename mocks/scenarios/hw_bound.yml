@@ -1,0 +1,23 @@
+name: hw_bound
+description: >
+  Genuinely compute-saturated. Queue building, KV cache near full, GPU tensor
+  pipes pegged (see paired DCGM scenario). Verdict: "HW-bound — add GPUs".
+gauges:
+  requests_running: 32
+  requests_waiting: 40
+  kv_cache_usage: 0.96
+rates:
+  generation_tokens_per_s: 2400
+  prompt_tokens_per_s: 900
+  requests_per_s: 7
+  preemptions_per_s: 0.2        # occasional eviction under genuine load
+cache:
+  prefix_hit_ratio: 0.5
+latency_means:
+  ttft_seconds: 0.9
+  inter_token_latency_seconds: 0.04
+  e2e_latency_seconds: 6.5
+  queue_time_seconds: 3.2
+  prefill_time_seconds: 1.5
+  decode_time_seconds: 5.0
+  inference_time_seconds: 6.5

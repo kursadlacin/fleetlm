@@ -1,0 +1,29 @@
+# Alert thresholds. Tuned per environment WITHOUT editing PromQL.
+# Load-gating fields exist to avoid idle-hour false positives: a low token rate
+# is NORMAL when there is no traffic, so throughput alerts only fire while there
+# is demand in flight.
+
+# Throughput collapse (tokens/sec generated, per model instance).
+low_throughput_tokens_per_s: 5.0
+# Only alert on low throughput when at least this many requests are in flight
+# (running + waiting). Prevents firing during quiet hours.
+min_inflight_for_throughput_alert: 1.0
+
+# Queue pressure.
+queue_depth_warn: 10.0          # vllm:num_requests_waiting sustained above this
+queue_wait_seconds_p99: 5.0     # p99 request_queue_time above this
+
+# Reliability (LiteLLM error rate). Load-gated so a single failure in a quiet
+# minute doesn't page anyone.
+error_rate_warn: 0.05                 # >5% of requests failing
+min_requests_for_error_alert: 10.0    # only when at least this many req/window
+
+# Sustain windows (Prometheus "for:" durations).
+model_down_for: "2m"
+queue_high_for: "5m"
+error_high_for: "10m"
+
+# NOTE: recording-rule thresholds (the bottleneck verdict's queue/kv/tensor cut-offs
+# and the efficiency idle-GPU cut-off) intentionally live in their own rule files'
+# headers — prometheus/rules/bottleneck.yml and prometheus/rules/efficiency.yml —
+# not here. This file is strictly the (schema-validated) ALERT thresholds.

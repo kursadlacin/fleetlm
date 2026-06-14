@@ -1,0 +1,28 @@
+# vLLM scrape targets — ONE entry per vLLM instance.
+#
+# Adding a new model to observability = add one entry here, then run
+#   make gen-targets   (renders prometheus/file_sd/vllm.json)
+# and reload Prometheus. No other manual step is required.
+#
+# Each instance runs on its own host:port and exposes /metrics (default ON —
+# do NOT pass a flag that disables the vLLM metrics endpoint). The `model` and
+# `instance` labels are injected so multiple instances never blur together,
+# even if two of them happen to serve the same underlying model_name.
+
+instances:
+  - instance: llama3-8b-a        # unique, stable identifier (your label)
+    model: llama-3.1-8b-instruct # human-friendly model name for dashboards
+    host: 10.0.0.11
+    port: 8000
+    # Optional: path if not the default /metrics
+    # metrics_path: /metrics
+
+  - instance: llama3-70b-a
+    model: llama-3.1-70b-instruct
+    host: 10.0.0.12
+    port: 8000
+
+  - instance: qwen2-7b-a
+    model: qwen2.5-7b-instruct
+    host: 10.0.0.13
+    port: 8000

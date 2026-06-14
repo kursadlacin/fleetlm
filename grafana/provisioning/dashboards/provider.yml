@@ -1,0 +1,12 @@
+# Load versioned dashboard JSON from the repo (engineer + manager folders).
+apiVersion: 1
+providers:
+  - name: fleetlm
+    orgId: 1
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: true

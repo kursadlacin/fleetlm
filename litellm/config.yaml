@@ -1,0 +1,26 @@
+# LiteLLM proxy config for the verification harness (docker-compose.litellm.yml).
+# Two models registered as `hosted_vllm/...` pointing at our OpenAI-compatible
+# vLLM mock — no GPU/LLM needed. Per-token costs make spend non-zero so the
+# accounting exporter's spend metrics are exercised too.
+
+model_list:
+  - model_name: mock-llama-8b
+    litellm_params:
+      model: hosted_vllm/llama-3.1-8b
+      api_base: http://vllm-infer:8000/v1
+      api_key: dummy
+      input_cost_per_token: 0.0000001
+      output_cost_per_token: 0.0000003
+  - model_name: mock-qwen-7b
+    litellm_params:
+      model: hosted_vllm/qwen2.5-7b
+      api_base: http://vllm-infer:8000/v1
+      api_key: dummy
+      input_cost_per_token: 0.00000008
+      output_cost_per_token: 0.00000024
+
+general_settings:
+  master_key: sk-master-1234
+
+litellm_settings:
+  drop_params: true

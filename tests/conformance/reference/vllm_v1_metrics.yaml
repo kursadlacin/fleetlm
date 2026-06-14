@@ -1,0 +1,131 @@
+# FROZEN upstream reference — vLLM (v1 engine) Prometheus metrics.
+#
+# This file is the ground truth our vLLM-facing code is checked against. It is
+# NOT hand-maintained: the `vllm` skill (.claude/skills/vllm/) re-fetches the
+# authoritative source, regenerates this file, and diffs it against our code.
+# The conformance tests (tests/conformance/test_vllm_metrics_conformance.py)
+# read ONLY this file, so the offline gate (`make validate`) stays deterministic
+# and air-gap friendly — refreshing from the network is a deliberate skill run,
+# never a side effect of the test suite.
+#
+# Source:  vllm-project/vllm  ->  vllm/v1/metrics/loggers.py  (PrometheusStatLogger)
+# Ref:     main
+# Fetched: 2026-06-13  (by the `vllm` skill)
+# Cross-checked v0 names against vllm-project/vllm@v0.6.0 vllm/engine/metrics.py.
+#
+# --- The subtlety this file pins down --------------------------------------
+# `registered_name` is the string passed to the prometheus_client constructor.
+# `scraped_name`    is the time-series name Prometheus actually stores, i.e. what
+#                   PromQL in our rules/dashboards must reference:
+#     * Counter   -> the client appends `_total`   (vllm:prompt_tokens
+#                                                    -> vllm:prompt_tokens_total)
+#     * Histogram -> samples are <name>_bucket / _sum / _count
+#     * Gauge     -> identical to registered_name
+# config/metrics_map.yml MUST hold the SCRAPED name for every role.
+
+model_label: model_name          # label vLLM puts the served model on
+finish_reason_label: finished_reason   # on the request-success counter
+# vLLM v1 attaches these to EVERY metric in addition to model_name. Our recording
+# rules must aggregate them away (sum/max by (vllm_instance, model)).
+always_present_extra_labels:
+  - engine
+
+metrics:
+  - role: requests_running
+    registered_name: vllm:num_requests_running
+    scraped_name: vllm:num_requests_running
+    type: gauge
+
+  - role: requests_waiting
+    registered_name: vllm:num_requests_waiting
+    scraped_name: vllm:num_requests_waiting
+    type: gauge
+
+  - role: kv_cache_usage
+    registered_name: vllm:kv_cache_usage_perc
+    scraped_name: vllm:kv_cache_usage_perc
+    type: gauge
+    # Fraction in [0,1] despite the "perc" suffix.
+    v0_name: vllm:gpu_cache_usage_perc
+
+  - role: ttft_seconds
+    registered_name: vllm:time_to_first_token_seconds
+    scraped_name: vllm:time_to_first_token_seconds
+    type: histogram
+
+  - role: inter_token_latency_seconds
+    registered_name: vllm:inter_token_latency_seconds
+    scraped_name: vllm:inter_token_latency_seconds
+    type: histogram
+    v0_name: vllm:time_per_output_token_seconds
+
+  - role: e2e_latency_seconds
+    registered_name: vllm:e2e_request_latency_seconds
+    scraped_name: vllm:e2e_request_latency_seconds
+    type: histogram
+
+  - role: queue_time_seconds
+    registered_name: vllm:request_queue_time_seconds
+    scraped_name: vllm:request_queue_time_seconds
+    type: histogram
+
+  - role: prompt_tokens_total
+    registered_name: vllm:prompt_tokens
+    scraped_name: vllm:prompt_tokens_total
+    type: counter
+
+  - role: generation_tokens_total
+    registered_name: vllm:generation_tokens
+    scraped_name: vllm:generation_tokens_total
+    type: counter
+
+  - role: request_success_total
+    registered_name: vllm:request_success
+    scraped_name: vllm:request_success_total
+    type: counter
+
+  # --- Efficiency / counterfactual signals (v1; on by default) ---------------
+  - role: prompt_tokens_cached_total
+    registered_name: vllm:prompt_tokens_cached
+    scraped_name: vllm:prompt_tokens_cached_total
+    type: counter            # "Number of cached prompt tokens (local + external)"
+
+  - role: prefix_cache_queries_total
+    registered_name: vllm:prefix_cache_queries
+    scraped_name: vllm:prefix_cache_queries_total
+    type: counter            # queried tokens
+
+  - role: prefix_cache_hits_total
+    registered_name: vllm:prefix_cache_hits
+    scraped_name: vllm:prefix_cache_hits_total
+    type: counter            # hit tokens
+
+  - role: mm_cache_queries_total
+    registered_name: vllm:mm_cache_queries
+    scraped_name: vllm:mm_cache_queries_total
+    type: counter            # multimodal/encoder cache queries (items)
+
+  - role: mm_cache_hits_total
+    registered_name: vllm:mm_cache_hits
+    scraped_name: vllm:mm_cache_hits_total
+    type: counter            # multimodal/encoder cache hits (items)
+
+  - role: num_preemptions_total
+    registered_name: vllm:num_preemptions
+    scraped_name: vllm:num_preemptions_total
+    type: counter            # requests evicted under KV pressure & recomputed
+
+  - role: prefill_time_seconds
+    registered_name: vllm:request_prefill_time_seconds
+    scraped_name: vllm:request_prefill_time_seconds
+    type: histogram
+
+  - role: decode_time_seconds
+    registered_name: vllm:request_decode_time_seconds
+    scraped_name: vllm:request_decode_time_seconds
+    type: histogram
+
+  - role: inference_time_seconds
+    registered_name: vllm:request_inference_time_seconds
+    scraped_name: vllm:request_inference_time_seconds
+    type: histogram

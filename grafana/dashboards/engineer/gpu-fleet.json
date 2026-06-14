@@ -1,0 +1,237 @@
+{
+  "uid": "llmobs-gpu-fleet",
+  "title": "GPU Fleet — Physical & Model Correlation (Engineer)",
+  "tags": ["fleetlm", "engineer", "gpu"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "Hostname",
+        "label": "GPU node",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(DCGM_FI_DEV_GPU_TEMP, Hostname)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(model:gpu_tensor_active:max, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Per-GPU (raw DCGM)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Tensor pipe active (real compute, 0–1)",
+      "description": "The honest compute-saturation signal. Low tensor activity with a long queue points to a config/scheduling limit, not a hardware wall.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{Hostname=~\"$Hostname\"}", "legendFormat": "{{Hostname}} gpu{{gpu}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "GPU temperature (°C)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "celsius" } },
+      "targets": [
+        { "refId": "A", "expr": "DCGM_FI_DEV_GPU_TEMP{Hostname=~\"$Hostname\"}", "legendFormat": "{{Hostname}} gpu{{gpu}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Power draw (W)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "watt" } },
+      "targets": [
+        { "refId": "A", "expr": "DCGM_FI_DEV_POWER_USAGE{Hostname=~\"$Hostname\"}", "legendFormat": "{{Hostname}} gpu{{gpu}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "VRAM used (bytes)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        { "refId": "A", "expr": "DCGM_FI_DEV_FB_USED{Hostname=~\"$Hostname\"} * 1048576", "legendFormat": "{{Hostname}} gpu{{gpu}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Correlated to model (via GPU pinning)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 17 }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Max tensor activity per model",
+      "description": "Requires GPU pinning (config/gpu_pinning.yml). Empty here means pinning is not defined for these models.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_tensor_active:max{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Max GPU temp per model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "celsius" } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_temp_celsius:max{model=~\"$model\"}", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Total power per model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 26 },
+      "fieldConfig": { "defaults": { "unit": "watt" } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_power_watts:sum{model=~\"$model\"}", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Total VRAM used per model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 26 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        { "refId": "A", "expr": "model:vram_used_bytes:sum{model=~\"$model\"}", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Extended signals — engine activity & VRAM headroom",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 34 }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Graphics/compute engine active per GPU (0–1)",
+      "description": "Cross-check on tensor-pipe activity. High graphics-engine but low tensor activity is the fingerprint of a memory-bound kernel — the SMs are busy without lighting the tensor cores.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 35 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "DCGM_FI_PROF_GR_ENGINE_ACTIVE{Hostname=~\"$Hostname\"}", "legendFormat": "{{Hostname}} gpu{{gpu}}" }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Max graphics-engine active per model",
+      "description": "Requires GPU pinning (config/gpu_pinning.yml). Empty here means pinning is not defined for these models.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 35 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_gr_engine_active:max{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Min free VRAM per model (headroom — can another model fit?)",
+      "description": "The tightest free-VRAM across the model's pinned GPUs. A model only lands where its worst GPU has room. Requires GPU pinning.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 43 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        { "refId": "A", "expr": "model:vram_free_bytes:min{model=~\"$model\"}", "legendFormat": "{{model}} ({{vllm_instance}})" }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Compute vs Memory-bandwidth per model (tensor vs HBM active)",
+      "description": "The discriminator. Both high = genuinely saturated. HBM (dram) high while tensor is LOW = memory-bandwidth-bound (decode-heavy) — more tensor FLOPs won't help; faster/more memory would. Needs GPU pinning + DCGM DCP (profiling) metrics.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 51 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_tensor_active:max{model=~\"$model\"}", "legendFormat": "tensor {{model}}" },
+        { "refId": "B", "expr": "model:gpu_dram_active:max{model=~\"$model\"}", "legendFormat": "HBM {{model}}" }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "GPU health — throttle / ECC / XID (explains sudden perf drops & faults)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 59 }
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "GPUs throttled (now)",
+      "description": "Thermal/power throttling caps clocks and silently cuts throughput. Benign GPU_IDLE/app-clock bits are excluded.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 60 },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "cluster:gpu_throttled_count" } ]
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Uncorrectable ECC errors (fleet)",
+      "description": "Double-bit ECC = memory corruption. Any non-zero value means a GPU should be drained and inspected.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 60 },
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "cluster:gpu_uncorrectable_ecc_total" } ]
+    },
+    {
+      "id": 19,
+      "type": "state-timeline",
+      "title": "Throttle state per GPU",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 60 },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "OK", "color": "green", "index": 0 }, "1": { "text": "THROTTLED", "color": "red", "index": 1 } } } ] } },
+      "targets": [ { "refId": "A", "expr": "gpu:throttled{Hostname=~\"$Hostname\"}", "legendFormat": "{{Hostname}} gpu{{gpu}}" } ]
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "GPUs reporting XID faults (code != 0)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 65 },
+      "targets": [ { "refId": "A", "expr": "DCGM_FI_DEV_XID_ERRORS != 0", "instant": true, "format": "table" } ]
+    }
+  ]
+}

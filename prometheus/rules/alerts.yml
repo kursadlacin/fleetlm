@@ -1,0 +1,103 @@
+# Alert rules. Thresholds below mirror config/thresholds.yml (the documented
+# central defaults) — keep them in sync if you tune one.
+#
+#   low_throughput_tokens_per_s = 5     queue_depth_warn       = 10
+#   min_inflight (load gate)    = 1     queue_wait_seconds_p99 = 5
+#   error_rate_warn = 0.05              min_requests_for_error_alert = 10
+#   model_down_for = 2m   queue_high_for = 5m   error_high_for = 10m
+#
+# The throughput alert is LOAD-GATED (… and inflight > 1): a low token rate is
+# perfectly normal with no traffic, so without the gate it would scream all night
+# during quiet hours. This is the single most important anti-false-positive guard.
+
+groups:
+  - name: vllm_alerts
+    rules:
+      - alert: VllmModelDown
+        expr: up{job="vllm"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "vLLM instance {{ $labels.vllm_instance }} is down"
+          description: "vLLM instance {{ $labels.vllm_instance }} ({{ $labels.model }}) has not served /metrics for 2m+."
+
+      - alert: VllmLowThroughput
+        expr: >
+          (sum by (vllm_instance, model) (rate(vllm:generation_tokens_total[5m])) < 5)
+          and
+          (sum by (vllm_instance, model) (vllm:num_requests_running + vllm:num_requests_waiting) > 1)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Throughput collapse on {{ $labels.vllm_instance }}"
+          description: "Generation under 5 tok/s for 10m while requests are queued on {{ $labels.vllm_instance }} ({{ $labels.model }})."
+
+      - alert: VllmQueueDepthHigh
+        expr: vllm_instance:requests_waiting:max > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue building on {{ $labels.vllm_instance }}"
+          description: "More than 10 requests waiting for 5m on {{ $labels.vllm_instance }} ({{ $labels.model }})."
+
+      - alert: VllmQueueWaitHigh
+        expr: vllm_instance:queue_seconds:p99_5m > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue wait p99 high on {{ $labels.vllm_instance }}"
+          description: "p99 queue wait above 5s for 5m on {{ $labels.vllm_instance }} ({{ $labels.model }})."
+
+  - name: litellm_alerts
+    rules:
+      # Authoritative error rate (LiteLLM status). LOAD-GATED: only fires when the
+      # model saw enough traffic (>10 requests in the window), so one failure in a
+      # quiet minute never pages anyone.
+      - alert: LitellmHighErrorRate
+        expr: >
+          (sum by (model) (rate(litellm_errors_total[5m]))
+           / sum by (model) (rate(litellm_requests_total[5m])) > 0.05)
+          and
+          (sum by (model) (rate(litellm_requests_total[5m])) * 300 > 10)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate on {{ $labels.model }}"
+          description: "More than 5% of requests to {{ $labels.model }} failed over 10m (under real traffic)."
+
+  - name: gpu_health_alerts
+    rules:
+      # Thermal/power throttling — caps clocks and silently cuts throughput.
+      - alert: GpuThrottled
+        expr: DCGM_FI_DEV_CLOCK_THROTTLE_REASONS > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GPU throttled on {{ $labels.Hostname }} gpu{{ $labels.gpu }}"
+          description: "GPU {{ $labels.gpu }} on {{ $labels.Hostname }} has been thermal/power throttled for 5m+ (reasons bitmask {{ $value }}) — throughput is being capped."
+
+      # Uncorrectable (double-bit) ECC — memory corruption; drain the GPU.
+      - alert: GpuUncorrectableEcc
+        expr: increase(DCGM_FI_DEV_ECC_DBE_VOL_TOTAL[10m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Uncorrectable ECC on {{ $labels.Hostname }} gpu{{ $labels.gpu }}"
+          description: "New double-bit ECC errors on {{ $labels.Hostname }} gpu{{ $labels.gpu }} — memory corruption; drain and inspect this GPU."
+
+      # NVIDIA XID fault reported.
+      - alert: GpuXidError
+        expr: DCGM_FI_DEV_XID_ERRORS != 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GPU XID error {{ $value }} on {{ $labels.Hostname }} gpu{{ $labels.gpu }}"
+          description: "NVIDIA XID {{ $value }} reported on {{ $labels.Hostname }} gpu{{ $labels.gpu }} — a GPU fault occurred (see NVIDIA's XID table for severity)."

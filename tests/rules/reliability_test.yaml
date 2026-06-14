@@ -1,0 +1,34 @@
+# promtool unit tests for the vLLM reliability rules (availability + abort ratio).
+
+rule_files:
+  - ../../prometheus/rules/reliability.yml
+
+evaluation_interval: 1m
+
+tests:
+  # --- availability: fully up -> 1.0 ---
+  - interval: 1m
+    input_series:
+      - series: 'up{job="vllm", vllm_instance="a", model="m"}'
+        values: "1x10"
+    promql_expr_test:
+      - expr: vllm_instance:availability:ratio5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'vllm_instance:availability:ratio5m{job="vllm", vllm_instance="a", model="m"}'
+            value: 1
+
+  # --- abort ratio: 10 of every 100 finished requests aborted -> 0.10 ---
+  - interval: 1m
+    input_series:
+      - series: 'vllm:request_success_total{finished_reason="abort", engine="0", model="m", vllm_instance="a"}'
+        values: "0+10x10"
+      - series: 'vllm:request_success_total{finished_reason="stop", engine="0", model="m", vllm_instance="a"}'
+        values: "0+90x10"
+    promql_expr_test:
+      # bool-bracket to avoid float-equality brittleness (same idiom as slo_test).
+      - expr: '(vllm_instance:abort:ratio5m > bool 0.09) * (vllm_instance:abort:ratio5m < bool 0.11)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="m", vllm_instance="a"}'
+            value: 1

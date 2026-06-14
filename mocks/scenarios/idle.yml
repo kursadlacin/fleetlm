@@ -1,0 +1,23 @@
+name: idle
+description: >
+  No traffic. Throughput is ~0 but that is NORMAL — used to prove the
+  load-gated alerts do NOT fire a false positive during quiet hours.
+gauges:
+  requests_running: 0
+  requests_waiting: 0
+  kv_cache_usage: 0.02
+rates:
+  generation_tokens_per_s: 0
+  prompt_tokens_per_s: 0
+  requests_per_s: 0
+  preemptions_per_s: 0
+cache:
+  prefix_hit_ratio: 0
+latency_means:
+  ttft_seconds: 0.0
+  inter_token_latency_seconds: 0.0
+  e2e_latency_seconds: 0.0
+  queue_time_seconds: 0.0
+  prefill_time_seconds: 0.0
+  decode_time_seconds: 0.0
+  inference_time_seconds: 0.0

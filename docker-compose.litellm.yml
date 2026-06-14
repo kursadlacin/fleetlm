@@ -1,0 +1,74 @@
+# Higher-fidelity verification overlay: a REAL LiteLLM OSS proxy + its own
+# Postgres, with our vLLM mock providing the OpenAI-compatible inference. Driving
+# traffic through it makes LiteLLM write REAL SpendLogs, which the (unchanged)
+# accounting exporter reads — validating the exporter against the genuine schema.
+#
+# Compose ON TOP of the base file (brings prometheus/grafana/exporter):
+#   docker compose -f docker-compose.yml -f docker-compose.litellm.yml up -d --build
+#   (or `make up-litellm`, then `make litellm-traffic`)
+#
+# Needs outbound internet to pull the LiteLLM image. Override the tag/variant with
+# LITELLM_IMAGE (e.g. the *-database variant) if migrations don't auto-run.
+
+services:
+  # LiteLLM owns this DB's schema (Prisma migrations on first boot) — NO seed.
+  litellm-db:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+      POSTGRES_DB: litellm
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "5433:5432"   # host 5433 to avoid clashing with the dev postgres
+
+  # The OpenAI-compatible inference endpoint LiteLLM routes to (our vLLM mock).
+  vllm-infer:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    command: ["vllm-mock"]
+    environment:
+      VLLM_MOCK_MODEL: mock-vllm
+      VLLM_MOCK_SCENARIO: healthy
+      VLLM_MOCK_PORT: "8000"
+      # Each request takes ~250ms (jittered) so concurrent load genuinely overlaps
+      # → real SpendLogs intervals → honest peak-concurrency metric.
+      VLLM_MOCK_LATENCY_MS: "250"
+
+  litellm:
+    image: ${LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-stable}
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      DATABASE_URL: postgresql://litellm:litellm@litellm-db:5432/litellm
+      LITELLM_MASTER_KEY: sk-master-1234
+      STORE_MODEL_IN_DB: "True"
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    ports:
+      - "4000:4000"
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+      vllm-infer:
+        condition: service_started
+
+  # Point Grafana's SpendLogs datasource at the real LiteLLM DB.
+  grafana:
+    environment:
+      - LITELLM_PG_HOST=litellm-db
+
+  # Override the base exporter to read THIS real LiteLLM DB.
+  litellm-accounting-exporter:
+    environment:
+      LITELLM_DB_DSN: postgresql://litellm:litellm@litellm-db:5432/litellm
+      ACCT_WINDOW_SECONDS: "300"
+      ACCT_EXPORTER_PORT: "9105"
+      ACCT_HASH_DISPLAY_CHARS: "12"
+      # Short window so each load phase shows a distinct peak (max vs min parallel).
+      ACCT_CONCURRENCY_WINDOW_SECONDS: "30"
+    depends_on:
+      litellm-db:
+        condition: service_healthy

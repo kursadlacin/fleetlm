@@ -1,0 +1,117 @@
+{
+  "uid": "llmobs-litellm-gateway",
+  "title": "LiteLLM Gateway — Full Metrics (Engineer)",
+  "tags": ["fleetlm", "engineer", "litellm"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-30m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(litellm_requests_total, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Exporter",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "DB down", "color": "red", "index": 0 }, "1": { "text": "OK", "color": "green", "index": 1 } } } ] } },
+      "targets": [ { "refId": "A", "expr": "litellm_accounting_up", "instant": true } ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "MAX parallel requests (range)",
+      "description": "The most requests in flight at the same instant during the selected time range — derived from real SpendLogs start/end intervals.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 5, "x": 4, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "red" } } },
+      "targets": [ { "refId": "A", "expr": "max_over_time(litellm_concurrent_requests_peak[$__range])", "instant": true } ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "MIN parallel requests (while active)",
+      "description": "Lowest peak-concurrency while there was load (ignores fully-idle scrapes).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 5, "x": 9, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } },
+      "targets": [ { "refId": "A", "expr": "min_over_time((litellm_concurrent_requests_peak > 0)[$__range:])", "instant": true } ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Total request rate (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 10, "x": 14, "y": 0 },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [ { "refId": "A", "expr": "sum(rate(litellm_requests_total{model=~\"$model\"}[1m]))" } ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Peak concurrent requests over time",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 4 },
+      "targets": [ { "refId": "A", "expr": "litellm_concurrent_requests_peak", "legendFormat": "peak parallel" } ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Request rate by consumer (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [ { "refId": "A", "expr": "sum by (key_alias) (rate(litellm_requests_total{model=~\"$model\"}[1m]))", "legendFormat": "{{key_alias}}" } ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Token rate by model (tokens/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [ { "refId": "A", "expr": "sum by (model) (rate(litellm_prompt_tokens_total{model=~\"$model\"}[1m]) + rate(litellm_completion_tokens_total{model=~\"$model\"}[1m]))", "legendFormat": "{{model}}" } ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Avg request latency by model (s)",
+      "description": "rate(duration_sum)/rate(duration_count) — proxy-measured request time.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [ { "refId": "A", "expr": "sum by (model) (rate(litellm_request_duration_seconds_sum{model=~\"$model\"}[1m])) / sum by (model) (rate(litellm_request_duration_seconds_count{model=~\"$model\"}[1m]))", "legendFormat": "{{model}}" } ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Spend rate by team (USD/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "targets": [ { "refId": "A", "expr": "sum by (team) (rate(litellm_spend_usd_total{model=~\"$model\"}[1m]))", "legendFormat": "{{team}}" } ]
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Cumulative requests by consumer / model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 28 },
+      "targets": [ { "refId": "A", "expr": "litellm_requests_total{model=~\"$model\"}", "instant": true, "format": "table" } ]
+    }
+  ]
+}

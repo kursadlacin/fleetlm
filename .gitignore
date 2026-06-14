@@ -1,0 +1,37 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Secrets / environment — never commit real values
+exporter.env
+*.env
+!*.env.example
+
+# Generated artifacts (rendered from config/ by gen-targets)
+prometheus/file_sd/*.json
+!prometheus/file_sd/.gitkeep
+prometheus/rules/pinning.yml
+
+# Local data
+grafana-data/
+prometheus-data/
+
+# Test / tooling artifacts
+.coverage
+.coverage.*
+htmlcov/
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Claude Code: ship the shared project skills + CLAUDE.md, but never the
+# machine-local settings or runtime locks.
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/*.lock

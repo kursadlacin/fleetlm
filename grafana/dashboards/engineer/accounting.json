@@ -1,0 +1,88 @@
+{
+  "uid": "llmobs-accounting",
+  "title": "Usage & Accounting — by Key / Team / Model (Engineer)",
+  "tags": ["fleetlm", "engineer", "accounting"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(litellm_requests_total, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Accounting exporter",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "DB unreachable", "color": "red", "index": 0 }, "1": { "text": "OK", "color": "green", "index": 1 } } } ] } },
+      "targets": [ { "refId": "A", "expr": "litellm_accounting_up", "instant": true } ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Request rate by consumer (req/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 0 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (key_alias) (rate(litellm_requests_total{model=~\"$model\"}[5m]))", "legendFormat": "{{key_alias}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Token rate by consumer (tokens/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (key_alias) (rate(litellm_prompt_tokens_total{model=~\"$model\"}[5m]) + rate(litellm_completion_tokens_total{model=~\"$model\"}[5m]))", "legendFormat": "{{key_alias}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Spend rate by team (USD/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (team) (rate(litellm_spend_usd_total{model=~\"$model\"}[5m]))", "legendFormat": "{{team}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "piechart",
+      "title": "Share of recent requests by consumer",
+      "description": "What fraction of the selected model(s) each consumer is using right now (last window).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 16 },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "legend": { "displayMode": "table", "values": ["percent", "value"] } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (key_alias) (litellm_requests_window{model=~\"$model\"})", "legendFormat": "{{key_alias}}", "instant": true }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Cumulative requests by consumer / model",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        { "refId": "A", "expr": "litellm_requests_total{model=~\"$model\"}", "instant": true, "format": "table" }
+      ]
+    }
+  ]
+}

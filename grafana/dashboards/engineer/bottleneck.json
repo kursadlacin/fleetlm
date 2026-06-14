@@ -1,0 +1,105 @@
+{
+  "uid": "llmobs-bottleneck",
+  "title": "Bottleneck Diagnosis — HW vs Config (Engineer)",
+  "tags": ["fleetlm", "engineer", "bottleneck"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "vllm_instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm_instance:requests_waiting:max, vllm_instance)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Verdict per instance",
+      "description": "0 Healthy · 1 HW-bound (add GPUs) · 2 KV/memory-bound · 3 Config-bound (tune scheduler). Derived from queue + KV + real tensor activity.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "Healthy", "color": "green", "index": 0 },
+              "1": { "text": "HW-bound → add GPUs", "color": "red", "index": 1 },
+              "2": { "text": "KV/memory-bound", "color": "orange", "index": 2 },
+              "3": { "text": "Config-bound → tune", "color": "yellow", "index": 3 }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "bottleneck:state{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}} ({{model}})", "instant": true }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Evidence — Queue depth (requests waiting)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 6 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_waiting:max{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Evidence — KV cache usage (0–1)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 6 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:kv_cache_usage:ratio{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Evidence — Real GPU tensor activity (0–1)",
+      "description": "The decisive signal: high tensor activity under load = genuine hardware saturation; low tensor activity with a long queue = a config/scheduling limit. Requires GPU pinning.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 6 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "model:gpu_tensor_active:max{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "state-timeline",
+      "title": "Verdict over time",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "Healthy", "color": "green", "index": 0 },
+              "1": { "text": "HW-bound", "color": "red", "index": 1 },
+              "2": { "text": "KV-bound", "color": "orange", "index": 2 },
+              "3": { "text": "Config-bound", "color": "yellow", "index": 3 }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "bottleneck:state{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+# Engine capability matrix — ADVISORY ONLY.
+#
+# Honesty first: you CANNOT derive "engine X would have been N% better" from
+# another engine's telemetry. This file does NOT produce a number. It maps each
+# serving engine's notable strength to the MEASURED bottleneck it is RELEVANT for,
+# so you can read it next to your live `bottleneck:state` and
+# `model:compute_idle_fraction:ratio` and decide whether a real A/B canary (route
+# a traffic slice via LiteLLM to the other engine) is worth running. The A/B is
+# the only thing that yields a real comparison — this is just where to look.
+#
+# Rendered into the `engine_feature` info-metric by `make gen-targets`
+# (prometheus/rules/engine_features.yml) so the advisor dashboard can show it.
+#
+# Each entry MUST have a `source` (keep it citable, not folklore).
+# `targets` is the bottleneck state the feature is relevant to, one of:
+#   hw_bound · kv_bound · config_bound · healthy · any
+
+features:
+  - framework: vllm
+    feature: "PagedAttention + widest model/hardware support"
+    targets: any
+    note: "Baseline. Easiest ops, broadest model coverage; prefix caching on by default in v1."
+    source: "https://docs.vllm.ai/en/latest/"
+
+  - framework: vllm
+    feature: "Chunked prefill / scheduler tuning (max_num_batched_tokens, max_num_seqs)"
+    targets: config_bound
+    note: "Cheapest first move: tune the CURRENT engine before switching. Directly addresses a config-bound queue."
+    source: "https://docs.vllm.ai/en/latest/performance/optimization.html"
+
+  - framework: trtllm
+    feature: "FP8/INT4 quantized kernels + in-flight batching"
+    targets: hw_bound
+    note: "NVIDIA-tuned kernels can raise tokens/s on the SAME GPU when genuinely compute-bound. Hardest to observe: metrics via Triton/Dynamo, native trtllm-serve /metrics still a feature request."
+    source: "https://nvidia.github.io/TensorRT-LLM/"
+
+  - framework: trtllm
+    feature: "Weight + KV cache quantization (FP8/INT4)"
+    targets: kv_bound
+    note: "Smaller weights/KV free memory for more KV blocks -> fewer preemptions when memory-bound."
+    source: "https://nvidia.github.io/TensorRT-LLM/"
+
+  - framework: sglang
+    feature: "RadixAttention prefix cache"
+    targets: config_bound
+    note: "Aggressive prefix reuse lifts effective throughput on shared-prefix workloads; observable via sglang_cache_hit_rate."
+    source: "https://docs.sglang.ai/references/production_metrics.html"
+
+  - framework: sglang
+    feature: "Fast constrained / structured (JSON) decoding"
+    targets: any
+    note: "If your workload is heavily structured-output, SGLang's constrained decoding is a notable strength."
+    source: "https://docs.sglang.ai/"

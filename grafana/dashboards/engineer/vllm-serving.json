@@ -1,0 +1,114 @@
+{
+  "uid": "llmobs-vllm-serving",
+  "title": "vLLM Serving — Health & Load (Engineer)",
+  "tags": ["fleetlm", "engineer", "vllm"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "vllm_instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm:num_requests_running, vllm_instance)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm:num_requests_running{vllm_instance=~\"$vllm_instance\"}, model)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Instances Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "mappings": [], "thresholds": { "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] } } },
+      "targets": [
+        { "refId": "A", "expr": "count(up{job=\"vllm\", vllm_instance=~\"$vllm_instance\"} == 1)" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Generation throughput (tokens/s)",
+      "description": "rate-based, so it survives vLLM instance restarts (counter resets).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "none" } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:generation_tokens:rate5m{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "{{vllm_instance}} ({{model}})" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Queue depth (requests waiting)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_waiting:max{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Running requests",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_running:max{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "KV cache usage (fraction 0–1)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:kv_cache_usage:ratio{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latency p99 (TTFT / E2E / Queue wait)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:ttft_seconds:p99_5m{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "TTFT {{vllm_instance}}" },
+        { "refId": "B", "expr": "vllm_instance:e2e_seconds:p99_5m{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "E2E {{vllm_instance}}" },
+        { "refId": "C", "expr": "vllm_instance:queue_seconds:p99_5m{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "Queue {{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Inter-token latency p99 (TPOT — streaming decode speed)",
+      "description": "Time per output token, p99. This is the smoothness a user feels while a response streams — distinct from TTFT (the wait before the first token). A rising TPOT with steady TTFT means decode, not admission, is the pain.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:itl_seconds:p99_5m{vllm_instance=~\"$vllm_instance\", model=~\"$model\"}", "legendFormat": "ITL p99 {{vllm_instance}} ({{model}})" }
+      ]
+    }
+  ]
+}

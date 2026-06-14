@@ -1,0 +1,48 @@
+# promtool unit tests for the SLO/goodput attainment rules. Feeds synthetic
+# histogram bucket+count counters so the share is exact and deterministic.
+# (The raw `engine` label real vLLM v1 emits is included and must be aggregated
+# away by `sum by (vllm_instance, model)`.)
+
+rule_files:
+  - ../../prometheus/rules/slo.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # TTFT: 80 of every 100 requests <= 1s  -> 0.80.
+      # le="1.0" is how real Prometheus formats a whole-number bound; the rule's
+      # le=~"1(\.0)?" matcher must catch it (regression guard for that gotcha).
+      - series: 'vllm:time_to_first_token_seconds_bucket{le="1.0", engine="0", model="m", vllm_instance="a"}'
+        values: "0+80x10"
+      - series: 'vllm:time_to_first_token_seconds_count{engine="0", model="m", vllm_instance="a"}'
+        values: "0+100x10"
+      # Queue wait: 95 of 100 <= 0.5s -> 0.95
+      - series: 'vllm:request_queue_time_seconds_bucket{le="0.5", engine="0", model="m", vllm_instance="a"}'
+        values: "0+95x10"
+      - series: 'vllm:request_queue_time_seconds_count{engine="0", model="m", vllm_instance="a"}'
+        values: "0+100x10"
+      # TPOT/ITL: 90 of 100 <= 0.05s -> 0.90
+      - series: 'vllm:inter_token_latency_seconds_bucket{le="0.05", engine="0", model="m", vllm_instance="a"}'
+        values: "0+90x10"
+      - series: 'vllm:inter_token_latency_seconds_count{engine="0", model="m", vllm_instance="a"}'
+        values: "0+100x10"
+    promql_expr_test:
+      # Bool-bracket each ratio to a tight band (result is exactly 1) — avoids
+      # brittle float equality (0.8 records as 0.79999...). Same idiom as bottleneck.yml.
+      - expr: '(vllm_instance:ttft_slo:ratio5m > bool 0.79) * (vllm_instance:ttft_slo:ratio5m < bool 0.81)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="m", vllm_instance="a"}'
+            value: 1
+      - expr: '(vllm_instance:queue_slo:ratio5m > bool 0.94) * (vllm_instance:queue_slo:ratio5m < bool 0.96)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="m", vllm_instance="a"}'
+            value: 1
+      - expr: '(vllm_instance:tpot_slo:ratio5m > bool 0.89) * (vllm_instance:tpot_slo:ratio5m < bool 0.91)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model="m", vllm_instance="a"}'
+            value: 1

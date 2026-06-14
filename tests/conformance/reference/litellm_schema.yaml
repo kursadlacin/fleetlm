@@ -1,0 +1,104 @@
+# FROZEN upstream reference — LiteLLM OSS Postgres schema.
+#
+# Ground truth for the two tables the accounting exporter reads. Maintained by
+# the `litellm` skill (.claude/skills/litellm/), which re-fetches the upstream
+# Prisma schema, regenerates this file, and diffs it against our SQL + seed. The
+# conformance tests (tests/conformance/test_litellm_schema_conformance.py) read
+# ONLY this file so `make validate` stays deterministic and offline.
+#
+# Source:  BerriAI/litellm  ->  schema.prisma
+# Ref:     main
+# Fetched: 2026-06-13  (by the `litellm` skill)
+#
+# Live-validated: 2026-06-13 against a real `ghcr.io/berriai/litellm:main-stable`
+# proxy (docker-compose.litellm.yml). The live table had MORE columns than below
+# (newer: agent_id, messages, response, session_id, status, request_duration_ms,
+# proxy_server_request, mcp_namespaced_tool_name) but ALL `exporter_requires`
+# columns + every `forbidden_metric_labels` column were present, the api_key==token
+# join held, and the exporter produced correct anonymised metrics. So this frozen
+# subset remains a valid contract for the exporter. Note: in real SpendLogs,
+# `model` holds the full litellm string (e.g. "hosted_vllm/llama-3.1-8b") and
+# `team_id` is a UUID — the exporter groups by them as-is.
+#
+# `columns` lists the upstream Prisma fields with their types (a trailing `?`
+# marks an optional column). Prisma maps a model `LiteLLM_SpendLogs` to a Postgres
+# table named exactly "LiteLLM_SpendLogs" with quoted, case-preserved column
+# names — which is why the exporter SQL must double-quote every identifier.
+
+tables:
+  LiteLLM_SpendLogs:
+    primary_key: request_id
+    columns:
+      request_id: String
+      call_type: String
+      status: String           # "success" / "failure" — the request outcome
+      api_key: String          # the HASHED virtual key (joins VerificationToken.token)
+      spend: Float
+      total_tokens: Int
+      prompt_tokens: Int
+      completion_tokens: Int
+      startTime: DateTime
+      endTime: DateTime
+      completionStartTime: DateTime?
+      model: String
+      model_id: String?
+      model_group: String?
+      custom_llm_provider: String?
+      api_base: String?
+      user: String?
+      metadata: Json?
+      cache_hit: String?
+      cache_key: String?
+      request_tags: Json?
+      team_id: String?
+      end_user: String?        # high-cardinality / PII — exporter MUST NOT emit it
+      requester_ip_address: String?
+      organization_id: String?
+
+  LiteLLM_VerificationToken:
+    primary_key: token
+    columns:
+      token: String            # HASHED api key (PK); == SpendLogs.api_key
+      key_name: String?
+      key_alias: String?
+      spend: Float
+      expires: DateTime?
+      models: String[]
+      user_id: String?
+      team_id: String?
+      max_budget: Float?
+      budget_id: String?
+      organization_id: String?
+      created_at: DateTime    # @default(now()) — required upstream
+      updated_at: DateTime    # @updatedAt — required upstream
+
+# Columns the accounting exporter's SQL depends on. Every entry MUST exist in the
+# table's `columns` above, or the exporter will fail at query time.
+exporter_requires:
+  LiteLLM_SpendLogs:
+    - api_key
+    - team_id
+    - model
+    - prompt_tokens
+    - completion_tokens
+    - spend
+    - startTime
+    - endTime          # request latency + peak-concurrency derivation
+    - status           # error rate (status <> 'success')
+  LiteLLM_VerificationToken:
+    - token
+    - key_alias
+
+# The SpendLogs <-> VerificationToken join. Both sides hold the HASHED key, so
+# the raw key never appears; key_alias (human label) is resolved via this join.
+join:
+  left: LiteLLM_SpendLogs.api_key
+  right: LiteLLM_VerificationToken.token
+
+# Columns that are PII / high-cardinality and must never become a live metric
+# label (KVKK first). The collector's label set is {key_alias, team, model} only.
+forbidden_metric_labels:
+  - end_user
+  - requester_ip_address
+  - user
+  - api_key
