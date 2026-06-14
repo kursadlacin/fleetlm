@@ -87,7 +87,7 @@ groups:
         expr: >
           max by (model, vllm_instance) (
             DCGM_FI_PROF_PIPE_TENSOR_ACTIVE
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
       # HBM memory-bandwidth activity per model. The discriminator for "compute-
       # bound vs memory-bandwidth-bound": high dram_active with LOW tensor_active
       # = bandwidth-bound (decode-heavy) — more tensor FLOPs won't help. Optional
@@ -96,7 +96,7 @@ groups:
         expr: >
           max by (model, vllm_instance) (
             DCGM_FI_PROF_DRAM_ACTIVE
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
       # Graphics/compute-engine activity — a cross-check on tensor-pipe activity.
       # tensor_active alone can mislead (e.g. memory-bound kernels keep the SMs busy
       # without lighting the tensor cores); a high gr_engine with low tensor_active
@@ -105,7 +105,7 @@ groups:
         expr: >
           max by (model, vllm_instance) (
             DCGM_FI_PROF_GR_ENGINE_ACTIVE
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
       # Compute-headroom CEILING: the fraction of tensor-compute sitting idle while
       # the instance is under load. It is the UPPER BOUND on what a more compute-
       # efficient engine/config could reclaim — NOT a prediction for any specific
@@ -121,19 +121,19 @@ groups:
         expr: >
           max by (model, vllm_instance) (
             DCGM_FI_DEV_GPU_TEMP
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
       - record: model:gpu_power_watts:sum
         expr: >
           sum by (model, vllm_instance) (
             DCGM_FI_DEV_POWER_USAGE
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
       # DCGM reports framebuffer memory in MiB; multiply by 1024*1024 so the
       # `_bytes` series (and the Grafana "bytes" unit that renders it) is honest.
       - record: model:vram_used_bytes:sum
         expr: >
           sum by (model, vllm_instance) (
             DCGM_FI_DEV_FB_USED
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
           * 1048576
       # Tightest free-VRAM headroom across the model's GPUs (min, not sum: a model
       # only fits where its *worst* GPU has room). Answers "can another model land
@@ -142,7 +142,7 @@ groups:
         expr: >
           min by (model, vllm_instance) (
             DCGM_FI_DEV_FB_FREE
-            * on (Hostname, gpu) group_left (model, vllm_instance) model_gpu)
+            * on (Hostname, gpu) group_right () model_gpu)
           * 1048576
 
   # Efficiency / counterfactual signals — "what would have been better, looking

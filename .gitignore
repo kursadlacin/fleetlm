@@ -15,6 +15,14 @@ prometheus/file_sd/*.json
 !prometheus/file_sd/.gitkeep
 prometheus/rules/pinning.yml
 
+# Env-specific real configs (operator fills these from the .example files).
+# Only the *.example versions are tracked — keeps internal IPs / hostnames /
+# GPU topology out of the public repo.
+config/vllm_targets.yml
+config/dcgm_targets.yml
+config/gpu_pinning.yml
+docker-compose.override.yml
+
 # Local data
 grafana-data/
 prometheus-data/
