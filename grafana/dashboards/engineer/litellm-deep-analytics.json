@@ -128,10 +128,26 @@
       "id": 8,
       "type": "timeseries",
       "title": "p95 latency over time (selected window)",
-      "datasource": { "type": "postgres", "uid": "litellm_pg" },
+      "description": "The chart draws only the p95 line; hover to see the load context of that minute — max parallel in flight, request count, prefill (prompt) / generated (completion) / total context tokens (all from SpendLogs, same key+model+hour filters), plus live vLLM state: waiting (queue) and running. The vLLM series are FLEET-wide (LiteLLM model strings don't map 1:1 to vLLM labels) and only exist from the moment fleetlm started scraping — for older history they are simply absent from the tooltip.",
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
-      "fieldConfig": { "defaults": { "unit": "s" } },
-      "targets": [ { "refId": "A", "format": "time_series", "rawSql": "SELECT $__timeGroup(s.\"startTime\",'1m') AS \"time\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p95_latency_s\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} GROUP BY 1 ORDER BY 1" } ]
+      "options": { "tooltip": { "mode": "multi", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "s" },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [ { "id": "unit", "value": "short" }, { "id": "custom.hideFrom", "value": { "viz": true, "legend": true, "tooltip": false } } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "C" }, "properties": [ { "id": "unit", "value": "short" }, { "id": "custom.hideFrom", "value": { "viz": true, "legend": true, "tooltip": false } } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "D" }, "properties": [ { "id": "unit", "value": "short" }, { "id": "custom.hideFrom", "value": { "viz": true, "legend": true, "tooltip": false } } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "E" }, "properties": [ { "id": "unit", "value": "short" }, { "id": "custom.hideFrom", "value": { "viz": true, "legend": true, "tooltip": false } } ] }
+        ]
+      },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "postgres", "uid": "litellm_pg" }, "format": "time_series", "rawSql": "SELECT $__timeGroup(s.\"startTime\",'1m') AS \"time\", ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (s.\"endTime\"-s.\"startTime\")))::numeric,3) AS \"p95_latency_s\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} GROUP BY 1 ORDER BY 1" },
+        { "refId": "B", "datasource": { "type": "postgres", "uid": "litellm_pg" }, "format": "time_series", "rawSql": "SELECT $__timeGroup(s.\"startTime\",'1m') AS \"time\", count(*) AS \"requests\", COALESCE(sum(s.\"prompt_tokens\"),0) AS \"prefill_tokens\", COALESCE(sum(s.\"completion_tokens\"),0) AS \"generated_tokens\", COALESCE(sum(s.\"total_tokens\"),0) AS \"context_tokens_total\" FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour} GROUP BY 1 ORDER BY 1" },
+        { "refId": "C", "datasource": { "type": "postgres", "uid": "litellm_pg" }, "format": "time_series", "rawSql": "WITH f AS (SELECT s.\"startTime\" AS st, s.\"endTime\" AS en FROM \"LiteLLM_SpendLogs\" s LEFT JOIN \"LiteLLM_VerificationToken\" v ON v.\"token\" = s.\"api_key\" WHERE $__timeFilter(s.\"startTime\") AND v.\"key_alias\" = '${key_alias}' AND s.\"model\" LIKE '${model}' AND s.\"endTime\" IS NOT NULL AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 >= ${from_hour} AND EXTRACT(EPOCH FROM (s.\"startTime\" AT TIME ZONE 'UTC' AT TIME ZONE '${tz}')::time)/3600 < ${to_hour}), ev AS (SELECT st AS t, 1 AS d FROM f UNION ALL SELECT en AS t, -1 AS d FROM f), run AS (SELECT t, sum(d) OVER (ORDER BY t, d) AS running FROM ev) SELECT $__timeGroup(run.t,'1m') AS \"time\", max(run.running)::int AS \"max_parallel\" FROM run GROUP BY 1 ORDER BY 1" },
+        { "refId": "D", "datasource": { "type": "prometheus", "uid": "prometheus" }, "interval": "1m", "expr": "sum(vllm_instance:requests_waiting:max)", "legendFormat": "waiting (vLLM queue, fleet)" },
+        { "refId": "E", "datasource": { "type": "prometheus", "uid": "prometheus" }, "interval": "1m", "expr": "sum(vllm_instance:requests_running:max)", "legendFormat": "running (vLLM in flight, fleet)" }
+      ]
     }
   ]
 }
