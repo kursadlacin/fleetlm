@@ -229,9 +229,29 @@ unit/catalog tests) AND end-to-end on the local mock stack:
   per-engine profile + a future `sglang` conformance skill (use a `framework`
   label, NOT `engine` — vLLM already uses `engine` for the DP index).
 
+- **Capacity / admission signal** (M9): "does this instance have room?" as
+  Prometheus series an OPERATOR-OWNED load balancer queries pre-route (fleetlm
+  stays observer; signal is advisory). Core is a CITED copy of llm-d's
+  utilization detector — `vllm_instance:fullness:ratio` = max(waiting/5,
+  kv/0.80), >1.0 = backpressure; `model:fullness:avg` (pool mean, the fallback
+  trigger); `capacity:admit` (cut at 1.0, down/stale instance answers 0, never
+  absent). Frozen upstream truth + what is deliberately NOT replicable
+  (prefix-affinity, in-flight counters, 50ms freshness):
+  `tests/conformance/reference/llmd_scheduler.yaml` +
+  `test_llmd_conformance.py`. fleetlm extensions in `capacity:admit_strict`:
+  speed promise (learned ceiling `vllm_instance:saturated_tokps:est` — 0.95
+  quantile of tok/s while queued, 7d, measured never configured — ÷ target 20
+  tok/s = 1/TPOT SLO, sync enforced by `test_capacity_consistency.py`) +
+  prefill-storm gate (fraction ≥ 0.5); both gates default OPEN when their
+  signal is absent. Rules `prometheus/rules/capacity.yml`, dashboard
+  `engineer/capacity-admission.json`, promtool `tests/rules/capacity_test.yaml`.
+  Added `cache_config_info` role (llm-d parity; upstream quirk: NO model_name
+  label — flagged `labels_from_config` in the vllm reference). LoRA info metric
+  deliberately deferred (no LoRA in fleet).
+
 `make validate` is the gate; `make up-dev` runs the whole thing with mocks.
 Plan: `~/.claude/plans/1-ba-lam-ve-al-ma-prancy-meteor.md`. Skills for common
-tasks under `.claude/skills/` (add-model, verify-stack, add-alert).
+tasks under `.claude/skills/` (add-model, verify-stack, add-alert, llmd).
 
 ## Upstream conformance (because the infra is unreachable)
 
@@ -247,6 +267,14 @@ real upstream source and checked offline:
   `tests/conformance/reference/litellm_schema.yaml`.
 - DCGM field names + units are frozen from `NVIDIA/dcgm-exporter` in
   `tests/conformance/reference/dcgm_metrics.yaml`.
+- **`llmd` skill** (`.claude/skills/llmd/`) reads llm-d's utilization
+  saturation-detector source (`llm-d/llm-d-inference-scheduler`; the EPP moved
+  there from `kubernetes-sigs/gateway-api-inference-extension`) and freezes the
+  fullness math + defaults (queue=5, kv=0.80, cut=1.0, stale=full) in
+  `tests/conformance/reference/llmd_scheduler.yaml` — the proof that
+  `capacity.yml` copies llm-d rather than inventing a formula. Its llm-d-pinned
+  thresholds are NOT operator tunables; retuning = deliberate divergence,
+  update reference + rules + promtool tests together.
 - `tests/conformance/test_*_conformance.py` assert `metrics_map.yml`, the rules,
   the mock, the exporter SQL, the seed, and the label set all match the frozen
   truth — deterministically, with no network (part of `make validate`). They also

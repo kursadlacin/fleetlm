@@ -1,0 +1,125 @@
+# Capacity / fullness signal — "does this instance have room for one more
+# request?" — the door an OPERATOR-OWNED load balancer asks before routing
+# (query via the Prometheus HTTP API; see README "Capacity / fullness signal").
+#
+# The CORE is a faithful copy of llm-d's utilization saturation detector, so the
+# fullness math matches the state-of-the-art router's definition instead of an
+# invented one. Frozen upstream truth + source pointers live in
+# tests/conformance/reference/llmd_scheduler.yaml (checked by
+# tests/conformance/test_llmd_conformance.py — keep them in sync):
+#
+#     PodScore  = max(waiting / queue_depth_threshold, kv_usage / kv_util_threshold)
+#     admit cut = fullness < 1.0     (llm-d sheds sheddable traffic at >= 1.0)
+#     stale/unobservable endpoint    = treated as FULL ("no traffic into black holes")
+#
+# THRESHOLDS (llm-d-pinned — do not retune without refreshing the reference):
+#   queue_depth_threshold = 5     waiting above this   => over 100% full
+#   kv_util_threshold     = 0.80  KV usage above this  => over 100% full
+#
+# fleetlm EXTENSIONS (separate series; llm-d has no notion of these):
+#   target_tokps  = 20    per-request decode-speed promise (= 1 / the 0.05s TPOT
+#                         SLO bucket in prometheus/rules/slo.yml — a unit test,
+#                         tests/unit/test_capacity_consistency.py, keeps the two
+#                         files in sync; change them TOGETHER)
+#   prefill_heavy = 0.50  inference time share spent in prefill above which new
+#                         admissions are gated (giant-context storm protection)
+#
+# The signal is ADVISORY: vLLM itself admits whatever it is sent; enforcement
+# lives in the operator's application. Fullness can exceed 1.0 by design
+# (waiting=10 -> 2.0, i.e. 200%) — that overshoot is the backpressure signal.
+
+groups:
+  - name: capacity
+    interval: 30s
+    rules:
+      # llm-d PodScore, verbatim. Element-wise max of two series via the
+      # bool-comparison product idiom (PromQL has no two-vector max()):
+      # (a>=b)*a + (b>a)*b — mutually exclusive, ties take the left branch.
+      - record: vllm_instance:fullness:ratio
+        expr: >
+          ((vllm_instance:requests_waiting:max / 5)
+             >= bool (vllm_instance:kv_cache_usage:ratio / 0.80))
+          * (vllm_instance:requests_waiting:max / 5)
+          +
+          ((vllm_instance:kv_cache_usage:ratio / 0.80)
+             > bool (vllm_instance:requests_waiting:max / 5))
+          * (vllm_instance:kv_cache_usage:ratio / 0.80)
+
+      # llm-d "pool saturation": the fleet-level view is the mean over the
+      # model's instances — what a fallback decision ("is the BIG model full?")
+      # should look at when a model runs more than one replica.
+      - record: model:fullness:avg
+        expr: avg by (model) (vllm_instance:fullness:ratio)
+
+      # 0/1 admission verdict at llm-d's cut (fullness < 1.0), gated on the
+      # instance being scraped alive. The `or` branch implements llm-d's
+      # stale-means-full principle: a configured instance whose gauges have gone
+      # stale (down > staleness window) still answers admit=0, never "no data".
+      # up{job="vllm"} carries vllm_instance+model because gen-targets writes
+      # them into the file_sd target labels.
+      - record: capacity:admit
+        expr: >
+          (
+            (vllm_instance:fullness:ratio < bool 1.0)
+            * on (vllm_instance, model)
+              max by (vllm_instance, model) (up{job="vllm"})
+          )
+          or
+          (
+            max by (vllm_instance, model) (up{job="vllm"}) * 0
+          )
+
+      # ---- fleetlm extensions below (not part of the llm-d-conform core) ----
+
+      # Mean decode speed each running request is actually getting right now.
+      # Under saturation this is what continuous batching divides among users;
+      # clamp_min keeps the idle case at 0 instead of NaN.
+      - record: vllm_instance:tokps_per_request:avg5m
+        expr: >
+          vllm_instance:generation_tokens:rate5m
+          / clamp_min(vllm_instance:requests_running:avg, 1)
+
+      # Throughput witnessed while a queue existed. A non-empty queue proves the
+      # engine was running flat out, so these samples ARE the effective ceiling
+      # of the current model+config. Empty while the instance has never been
+      # saturated — intentional (we measure the ceiling, never invent it).
+      - record: vllm_instance:generation_tokens_saturated:rate5m
+        expr: >
+          vllm_instance:generation_tokens:rate5m
+          and on (vllm_instance, model)
+          (vllm_instance:requests_waiting:max > 0)
+
+      # The learned ceiling: a high quantile (not max — one anomalous sample
+      # must not inflate it) over 7d of saturated-only throughput. Absent until
+      # the instance first saturates; consumers fall back gracefully (below).
+      - record: vllm_instance:saturated_tokps:est
+        expr: >
+          quantile_over_time(0.95,
+            vllm_instance:generation_tokens_saturated:rate5m[7d])
+
+      # How many MORE concurrent requests fit while everyone keeps >= 20 tok/s:
+      # ceiling / target_tokps is the max sustainable batch; subtract what is
+      # already running. Absent while the ceiling is unlearned.
+      - record: vllm_instance:admit_headroom:requests
+        expr: >
+          clamp_min(
+            vllm_instance:saturated_tokps:est / 20
+            - vllm_instance:requests_running:avg,
+          0)
+
+      # Strict admission = llm-d cut AND the speed promise AND no prefill storm.
+      # Both extension gates default OPEN when their signal is absent (`or`
+      # against an always-present carrier): an unlearned ceiling or an engine
+      # that doesn't export the phase histograms (pre-v1) must not zero the
+      # signal — admit_strict then simply equals capacity:admit.
+      - record: capacity:admit_strict
+        expr: >
+          capacity:admit
+          * (
+              (vllm_instance:admit_headroom:requests >= bool 1)
+              or (vllm_instance:requests_waiting:max * 0 + 1)
+            )
+          * (
+              (vllm_instance:prefill_time_fraction:ratio5m < bool 0.50)
+              or (vllm_instance:requests_waiting:max * 0 + 1)
+            )

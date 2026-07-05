@@ -34,6 +34,16 @@ Check:
   confirm the verdict panel changes to the expected value.
 - **Alerts/email** — trigger `model_down` / queue scenarios and confirm the
   alert fires in Alertmanager and the email lands in **MailHog** (:8025).
+- **Capacity door (M9)** — the admission signal an external LB queries:
+  ```bash
+  curl -sG localhost:9090/api/v1/query --data-urlencode 'query=capacity:admit'
+  ```
+  healthy instance → `1`; queued scenarios (hw/config_bound) → `0` with
+  `vllm_instance:fullness:ratio` > 1 (llm-d semantics: >100% = backpressure);
+  `vllm_instance:saturated_tokps:est` (learned ceiling) appears ONLY for
+  instances that have queued. Stop one vLLM mock container → its admit must flip
+  to **0 within ~1 scrape (never go absent — stale-is-full)**, and return to 1
+  after restart. Curly-brace PromQL via curl needs `--data-urlencode`.
 
 ```bash
 make down

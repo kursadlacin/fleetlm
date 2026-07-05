@@ -1,0 +1,57 @@
+# FROZEN upstream reference — llm-d inference-scheduler saturation/fullness math.
+#
+# This file is the ground truth prometheus/rules/capacity.yml is checked against
+# (tests/conformance/test_llmd_conformance.py). The fullness/admission signal is
+# a deliberate COPY of llm-d's utilization saturation detector — the state-of-
+# the-art vLLM router — so our numbers mean the same thing theirs do. When
+# refreshing, re-read the source files below and update BOTH this file and
+# capacity.yml together (a deliberate research run, never a test side effect —
+# same policy as the vllm/litellm references).
+#
+# Source:  llm-d/llm-d-inference-scheduler  @ 31be30a13f32  (2026-07-04)
+#   detector:  pkg/epp/framework/plugins/flowcontrol/saturationdetector/utilization/detector.go
+#   defaults:  pkg/epp/framework/plugins/flowcontrol/saturationdetector/utilization/config.go
+#   admission: pkg/epp/requestcontrol/admission.go
+# Lineage: the EPP framework originated in
+#   kubernetes-sigs/gateway-api-inference-extension (last full-EPP release
+#   v1.5.0, identical defaults verified there); the EPP has since moved into
+#   the llm-d repo, which is now authoritative.
+# Fetched: 2026-07-05 (source-level research session)
+#
+# The quoted upstream math:
+#   PodScore   = max(WaitingQueue / QueueDepthThreshold, KVCacheUsage / KVCacheUtilThreshold)
+#   Saturation = Average(PodScore) over the pool's endpoints
+# Scores exceed 1.0 by design (queue 6 with threshold 5 documents as "120% full");
+# at pool saturation >= 1.0 llm-d rejects sheddable (priority < 0) requests with
+# HTTP 429. Endpoints with stale metrics are scored 1.0 — fully saturated —
+# "to prevent routing traffic into unobservable black holes".
+
+formula:
+  pod_score: "max(waiting_queue / queue_depth_threshold, kv_cache_usage / kv_util_threshold)"
+  pool_saturation: "mean(pod_score over the model's endpoints)"
+
+defaults:
+  queue_depth_threshold: 5
+  kv_util_threshold: 0.80
+  admission_cut: 1.0          # reject (shed) at fullness >= this
+  stale_is_full: true         # unobservable endpoint == fully saturated
+  metrics_staleness_threshold_ms: 200   # informational; llm-d re-scrapes every 50ms
+
+# Everything llm-d's endpoint picker reads from each vLLM pod's /metrics.
+# fleetlm collects all of these EXCEPT lora_requests_info (no LoRA adapters in
+# the fleet — deliberately deferred; see CLAUDE.md M9).
+scraped_metrics:
+  requests_waiting: vllm:num_requests_waiting
+  requests_running: vllm:num_requests_running
+  kv_cache_usage: vllm:kv_cache_usage_perc
+  cache_config_info: vllm:cache_config_info
+  lora_requests_info: vllm:lora_requests_info
+
+# Explicitly NOT replicable by a Prometheus-only observer (needs the incoming
+# prompt's tokens, ZMQ KV events, or router-internal in-flight counters) —
+# documented so nobody tries to fake them from aggregates:
+not_replicated:
+  - prefix-cache-aware scoring (per-request prompt-block matching)
+  - active-request / token-load scorers (EPP-internal in-flight accounting)
+  - session affinity (request/response header state)
+  - 50ms metric freshness (Prometheus path is ~30-45s)

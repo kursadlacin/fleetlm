@@ -1,0 +1,255 @@
+# promtool unit tests for the capacity / fullness signal (prometheus/rules/capacity.yml).
+#
+# The llm-d-conform core (fullness = max(waiting/5, kv/0.80), admit at < 1.0,
+# stale-is-full) and the fleetlm extensions (learned throughput ceiling, speed
+# headroom, prefill-storm gate) are each pinned by a scenario below. The
+# thresholds themselves are cross-checked against the frozen upstream reference
+# by tests/conformance/test_llmd_conformance.py — these tests pin the BEHAVIOR.
+
+rule_files:
+  - ../../prometheus/rules/capacity.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---- llm-d core: fullness math, admit cut, pool mean -----------------------
+  - interval: 1m
+    input_series:
+      # queue-dominated: waiting 10 -> fullness 10/5 = 2.0 (200%, over the cut)
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="q10", model="mq"}'
+        values: "10x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="q10", model="mq"}'
+        values: "0.2x5"
+      - series: 'up{job="vllm", vllm_instance="q10", model="mq"}'
+        values: "1x5"
+      # kv-dominated: kv 0.90 -> fullness 0.90/0.80 = 1.125 (queue empty!)
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="kv90", model="mk"}'
+        values: "0x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="kv90", model="mk"}'
+        values: "0.9x5"
+      - series: 'up{job="vllm", vllm_instance="kv90", model="mk"}'
+        values: "1x5"
+      # healthy: max(2/5, 0.4/0.8) = 0.5 -> admit
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="ok", model="mo"}'
+        values: "2x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="ok", model="mo"}'
+        values: "0.4x5"
+      - series: 'up{job="vllm", vllm_instance="ok", model="mo"}'
+        values: "1x5"
+      # pool mean: one relaxed (0.4) + one overloaded (1.6) replica -> avg 1.0
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="a", model="mavg"}'
+        values: "2x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="a", model="mavg"}'
+        values: "0.2x5"
+      - series: 'up{job="vllm", vllm_instance="a", model="mavg"}'
+        values: "1x5"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="b", model="mavg"}'
+        values: "8x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="b", model="mavg"}'
+        values: "0.5x5"
+      - series: 'up{job="vllm", vllm_instance="b", model="mavg"}'
+        values: "1x5"
+    promql_expr_test:
+      - expr: vllm_instance:fullness:ratio
+        eval_time: 3m
+        exp_samples:
+          - labels: 'vllm_instance:fullness:ratio{vllm_instance="q10", model="mq"}'
+            value: 2.0
+          - labels: 'vllm_instance:fullness:ratio{vllm_instance="kv90", model="mk"}'
+            value: 1.125
+          - labels: 'vllm_instance:fullness:ratio{vllm_instance="ok", model="mo"}'
+            value: 0.5
+          - labels: 'vllm_instance:fullness:ratio{vllm_instance="a", model="mavg"}'
+            value: 0.4
+          - labels: 'vllm_instance:fullness:ratio{vllm_instance="b", model="mavg"}'
+            value: 1.6
+      - expr: capacity:admit
+        eval_time: 3m
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="q10", model="mq"}'
+            value: 0
+          - labels: 'capacity:admit{vllm_instance="kv90", model="mk"}'
+            value: 0
+          - labels: 'capacity:admit{vllm_instance="ok", model="mo"}'
+            value: 1
+          - labels: 'capacity:admit{vllm_instance="a", model="mavg"}'
+            value: 1
+          - labels: 'capacity:admit{vllm_instance="b", model="mavg"}'
+            value: 0
+      - expr: 'model:fullness:avg{model="mavg"}'
+        eval_time: 3m
+        exp_samples:
+          - labels: 'model:fullness:avg{model="mavg"}'
+            value: 1.0
+
+  # ---- stale-is-full: a dead instance answers 0, never "no data" -------------
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="dead", model="md"}'
+        values: "2x4 stale"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="dead", model="md"}'
+        values: "0.3x4 stale"
+      # scrape starts failing at t=5m; the target stays configured (up exists, =0)
+      - series: 'up{job="vllm", vllm_instance="dead", model="md"}'
+        values: "1x4 0x10"
+    promql_expr_test:
+      - expr: capacity:admit
+        eval_time: 4m   # still alive and relaxed
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="dead", model="md"}'
+            value: 1
+      - expr: capacity:admit
+        eval_time: 10m  # gauges stale, up=0 -> the or-branch answers 0
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="dead", model="md"}'
+            value: 0
+
+  # ---- ceiling learning + speed headroom + strict gate ------------------------
+  # Phase 1 (t=0..19m): queue of 8 -> ceiling samples recorded at 1500 tok/s.
+  # Phase 2 (t=20m..):  queue clears but running grows to 75 -> at 20 tok/s the
+  # learned ceiling (1500) only sustains 75, so headroom hits 0: llm-d admit says
+  # yes, the speed promise says no -> admit_strict = 0. The user's core ask.
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:generation_tokens:rate5m{vllm_instance="s", model="ms"}'
+        values: "1500x30"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="s", model="ms"}'
+        values: "8x19 0x10"
+      - series: 'vllm_instance:requests_running:avg{vllm_instance="s", model="ms"}'
+        values: "60x19 75x10"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="s", model="ms"}'
+        values: "0.5x30"
+      - series: 'vllm_instance:prefill_time_fraction:ratio5m{vllm_instance="s", model="ms"}'
+        values: "0.2x30"
+      - series: 'up{job="vllm", vllm_instance="s", model="ms"}'
+        values: "1x30"
+    promql_expr_test:
+      - expr: vllm_instance:tokps_per_request:avg5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'vllm_instance:tokps_per_request:avg5m{vllm_instance="s", model="ms"}'
+            value: 25   # 1500 / 60 running
+      - expr: vllm_instance:saturated_tokps:est
+        eval_time: 10m
+        exp_samples:
+          - labels: 'vllm_instance:saturated_tokps:est{vllm_instance="s", model="ms"}'
+            value: 1500
+      - expr: vllm_instance:admit_headroom:requests
+        eval_time: 10m
+        exp_samples:
+          - labels: 'vllm_instance:admit_headroom:requests{vllm_instance="s", model="ms"}'
+            value: 15   # 1500/20 - 60
+      - expr: capacity:admit          # queued phase: llm-d cut already says no
+        eval_time: 10m
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="s", model="ms"}'
+            value: 0
+      - expr: capacity:admit          # queue cleared: llm-d core says yes...
+        eval_time: 25m
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="s", model="ms"}'
+            value: 1
+      - expr: capacity:admit_strict   # ...but 75 running * 20 tok/s = the whole
+        eval_time: 25m                # ceiling -> zero speed headroom -> no.
+        exp_samples:
+          - labels: 'capacity:admit_strict{vllm_instance="s", model="ms"}'
+            value: 0
+
+  # ---- ceiling robustness: one anomalous spike must not inflate the estimate --
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:generation_tokens:rate5m{vllm_instance="sp", model="msp"}'
+        values: "1500x9 40000 1500x10"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="sp", model="msp"}'
+        values: "8x20"
+      - series: 'vllm_instance:requests_running:avg{vllm_instance="sp", model="msp"}'
+        values: "60x20"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="sp", model="msp"}'
+        values: "0.5x20"
+      - series: 'up{job="vllm", vllm_instance="sp", model="msp"}'
+        values: "1x20"
+    promql_expr_test:
+      # round() absorbs quantile interpolation float noise (1499.999...).
+      - expr: round(vllm_instance:saturated_tokps:est)
+        eval_time: 20m
+        exp_samples:
+          - labels: '{vllm_instance="sp", model="msp"}'
+            value: 1500   # 0.95-quantile rejects the single 40000 outlier
+
+  # ---- default-open gates: unlearned ceiling / missing phase histograms -------
+  # A never-saturated instance (or a pre-v1 engine without prefill histograms)
+  # must NOT be zeroed by the extension gates: admit_strict == capacity:admit.
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:generation_tokens:rate5m{vllm_instance="new", model="mn"}'
+        values: "100x10"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="new", model="mn"}'
+        values: "0x10"
+      - series: 'vllm_instance:requests_running:avg{vllm_instance="new", model="mn"}'
+        values: "2x10"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="new", model="mn"}'
+        values: "0.3x10"
+      # NOTE: no prefill_time_fraction series at all for this instance.
+      - series: 'up{job="vllm", vllm_instance="new", model="mn"}'
+        values: "1x10"
+    promql_expr_test:
+      - expr: vllm_instance:saturated_tokps:est
+        eval_time: 8m
+        exp_samples: []   # never saturated -> ceiling honestly absent
+      - expr: capacity:admit_strict
+        eval_time: 8m
+        exp_samples:
+          - labels: 'capacity:admit_strict{vllm_instance="new", model="mn"}'
+            value: 1
+
+  # ---- prefill storm gate ------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:generation_tokens:rate5m{vllm_instance="storm", model="mst"}'
+        values: "400x10"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="storm", model="mst"}'
+        values: "0x10"
+      - series: 'vllm_instance:requests_running:avg{vllm_instance="storm", model="mst"}'
+        values: "4x10"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="storm", model="mst"}'
+        values: "0.3x10"
+      - series: 'vllm_instance:prefill_time_fraction:ratio5m{vllm_instance="storm", model="mst"}'
+        values: "0.7x10"
+      - series: 'up{job="vllm", vllm_instance="storm", model="mst"}'
+        values: "1x10"
+    promql_expr_test:
+      - expr: capacity:admit          # llm-d core sees no problem...
+        eval_time: 5m
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="storm", model="mst"}'
+            value: 1
+      - expr: capacity:admit_strict   # ...but 70% of engine time is prefill
+        eval_time: 5m
+        exp_samples:
+          - labels: 'capacity:admit_strict{vllm_instance="storm", model="mst"}'
+            value: 0
+
+  # ---- idle: zeros, never NaN ---------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'vllm_instance:generation_tokens:rate5m{vllm_instance="z", model="mz"}'
+        values: "0x5"
+      - series: 'vllm_instance:requests_waiting:max{vllm_instance="z", model="mz"}'
+        values: "0x5"
+      - series: 'vllm_instance:requests_running:avg{vllm_instance="z", model="mz"}'
+        values: "0x5"
+      - series: 'vllm_instance:kv_cache_usage:ratio{vllm_instance="z", model="mz"}'
+        values: "0x5"
+      - series: 'up{job="vllm", vllm_instance="z", model="mz"}'
+        values: "1x5"
+    promql_expr_test:
+      - expr: vllm_instance:tokps_per_request:avg5m
+        eval_time: 3m
+        exp_samples:
+          - labels: 'vllm_instance:tokps_per_request:avg5m{vllm_instance="z", model="mz"}'
+            value: 0    # clamp_min keeps 0/0 at 0, not NaN
+      - expr: capacity:admit
+        eval_time: 3m
+        exp_samples:
+          - labels: 'capacity:admit{vllm_instance="z", model="mz"}'
+            value: 1

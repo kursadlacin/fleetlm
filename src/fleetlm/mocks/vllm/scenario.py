@@ -53,6 +53,10 @@ class VllmScenario:
     latency_means: Dict[str, float] = field(default_factory=dict)
     # finish_reason -> fraction of completed requests.
     finish_reasons: Dict[str, float] = field(default_factory=lambda: {"stop": 0.95, "length": 0.05})
+    # Engine cache configuration (drives the vllm:cache_config_info info-gauge).
+    # Defaults mirror a typical deployment; scenarios rarely need to override.
+    cache_block_size: int = 16
+    cache_num_gpu_blocks: int = 8192
 
 
 def resolve_scenario_path(name_or_path: str) -> str:
@@ -74,6 +78,7 @@ def load_scenario(name_or_path: str) -> VllmScenario:
     gauges = data.get("gauges", {}) or {}
     rates = data.get("rates", {}) or {}
     cache = data.get("cache", {}) or {}
+    cache_config = data.get("cache_config", {}) or {}
     latency = data.get("latency_means", {}) or {}
     finish = data.get("finish_reasons") or {"stop": 0.95, "length": 0.05}
 
@@ -96,4 +101,6 @@ def load_scenario(name_or_path: str) -> VllmScenario:
         mm_cache_hit_ratio=float(cache.get("mm_hit_ratio", 0)),
         latency_means={k: float(v) for k, v in latency.items()},
         finish_reasons={str(k): float(v) for k, v in finish.items()},
+        cache_block_size=int(cache_config.get("block_size", 16)),
+        cache_num_gpu_blocks=int(cache_config.get("num_gpu_blocks", 8192)),
     )

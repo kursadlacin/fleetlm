@@ -188,10 +188,17 @@ def test_mock_emits_upstream_scraped_names(mm, reference, reference_metrics):
 def test_mock_reproduces_always_present_labels(mm, reference):
     """The labels upstream attaches to EVERY metric (model_name + engine) must be
     on every series the mock emits, so the offline stack carries the same label
-    cardinality the recording rules have to aggregate away."""
+    cardinality the recording rules have to aggregate away. Metrics flagged
+    `labels_from_config` (vllm:cache_config_info) are the upstream-verified
+    exception: they carry engine + config-field labels but NO model_name."""
     required = {reference["model_label"], *reference.get("always_present_extra_labels", [])}
+    extra_only = set(reference.get("always_present_extra_labels", []))
+    config_labelled = {
+        m["scraped_name"] for m in reference["metrics"] if m.get("labels_from_config")
+    }
     text = render(mm, "conformance-model", load_scenario("hw_bound"), elapsed_seconds=120)
     for fam in text_string_to_metric_families(text):
         for s in fam.samples:
-            missing = required - set(s.labels)
+            expected = extra_only if s.name in config_labelled else required
+            missing = expected - set(s.labels)
             assert not missing, f"{s.name} missing always-present labels: {sorted(missing)}"

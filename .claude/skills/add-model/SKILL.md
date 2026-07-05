@@ -42,6 +42,11 @@ alerting with **one config edit + a render step** — no rule or dashboard surge
 
 - Dashboards use a `vllm_instance` / `model` template variable, so new instances
   appear in the dropdowns automatically — no dashboard JSON edits.
+- **Capacity signal is automatic too** (M9): `capacity:admit` /
+  `vllm_instance:fullness:ratio` cover the new instance with zero config. Its
+  learned throughput ceiling (`vllm_instance:saturated_tokps:est`) is honestly
+  ABSENT until the instance first builds a queue — until then admission falls
+  back to the queue+KV gates alone; this is expected, not a bug.
 - Do NOT disable the vLLM metrics endpoint on the new instance.
 - Prefer one API server per instance (multi-API-server needs Prometheus
   multiprocess mode and loses some process metrics).
