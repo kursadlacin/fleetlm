@@ -19,22 +19,22 @@ from .repository import PostgresRepository
 def main() -> None:
     cfg = ExporterConfig.from_env()
     repo = PostgresRepository(cfg.dsn)
-    REGISTRY.register(
-        AccountingCollector(
-            repo,
-            window_seconds=cfg.window_seconds,
-            hash_display_chars=cfg.hash_display_chars,
-            concurrency_window_seconds=cfg.concurrency_window_seconds,
-        )
+    collector = AccountingCollector(
+        repo,
+        window_seconds=cfg.window_seconds,
+        hash_display_chars=cfg.hash_display_chars,
+        concurrency_window_seconds=cfg.concurrency_window_seconds,
+        totals_refresh_seconds=cfg.totals_refresh_seconds,
     )
+    REGISTRY.register(collector)
     start_http_server(cfg.port)
     print(f"[litellm-accounting-exporter] serving :{cfg.port}/metrics (window={cfg.window_seconds}s)", flush=True)
-    # One-shot startup probe: the DB is otherwise first touched at the first
-    # scrape, so a bad DSN/grant would show nothing in the log until Prometheus
-    # asks. Never exits — the DB may simply not be up yet (litellm_accounting_up
-    # stays 0 and every failed scrape logs the reason).
+    # One-shot startup probe: also warms the totals cache so the first scrape
+    # doesn't repeat this same expensive full-table scan. Never exits — the DB
+    # may simply not be up yet (litellm_accounting_up stays 0 and every failed
+    # scrape logs the reason).
     try:
-        repo.fetch_totals()
+        collector.warm_up()
         print("[litellm-accounting-exporter] startup DB check OK", flush=True)
     except Exception as exc:
         print(

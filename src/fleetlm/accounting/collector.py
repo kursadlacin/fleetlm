@@ -1,8 +1,11 @@
 """Prometheus custom collector for LiteLLM accounting.
 
-On every scrape it re-reads cumulative totals from the DB (so exporter restarts
-never reset counters) plus a recent-window view, anonymises keys, aggregates to
-the low-cardinality {key_alias, team, model} label set, and emits:
+Cumulative totals are read from the DB (so exporter restarts never reset
+counters) and cached for totals_refresh_seconds — re-scanning the whole
+SpendLogs table every 15s scrape doesn't scale once it has tens of millions of
+rows. Each scrape also reads a recent-window view (always fresh, already
+bounded by time), anonymises keys, aggregates to the low-cardinality
+{key_alias, team, model} label set, and emits:
 
   litellm_accounting_up                 1 if the DB read succeeded, else 0
   litellm_requests_total                cumulative requests
@@ -22,8 +25,9 @@ No raw API key and no end_user label ever appears.
 from __future__ import annotations
 
 import sys
+import time
 from collections import defaultdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from prometheus_client.core import (
     CounterMetricFamily,
@@ -95,11 +99,35 @@ class AccountingCollector:
         window_seconds: int = 300,
         hash_display_chars: int = 12,
         concurrency_window_seconds: int = 60,
+        totals_refresh_seconds: int = 300,
+        now_fn=time.monotonic,
     ):
         self._repo = repo
         self._window = window_seconds
         self._chars = hash_display_chars
         self._cwindow = concurrency_window_seconds
+        # fetch_totals() is an unbounded GROUP BY over ALL of LiteLLM_SpendLogs
+        # (needed so counters survive an exporter restart). At real fleet scale
+        # (tens of millions of rows) re-running that full scan on every 15s
+        # Prometheus scrape hammers the live LiteLLM DB. Cache it and only
+        # re-scan every totals_refresh_seconds; the window/interval gauges
+        # already give sub-minute freshness for recent activity.
+        self._totals_refresh = totals_refresh_seconds
+        self._now = now_fn
+        self._totals_cache: List[AcctRow] = []
+        self._totals_cache_at: Optional[float] = None
+
+    def warm_up(self) -> None:
+        """Force the initial totals fetch so startup surfaces DB errors
+        immediately, instead of leaving the first scrape to discover them."""
+        self._get_totals()
+
+    def _get_totals(self) -> List[AcctRow]:
+        now = self._now()
+        if self._totals_cache_at is None or (now - self._totals_cache_at) >= self._totals_refresh:
+            self._totals_cache = self._repo.fetch_totals()
+            self._totals_cache_at = now
+        return self._totals_cache
 
     def _aggregate(self, rows: List[AcctRow]) -> Dict[Key, _Acc]:
         """Collapse raw rows onto the anonymised {key_alias, team, model} key."""
@@ -117,7 +145,7 @@ class AccountingCollector:
 
     def collect(self):
         try:
-            totals = self._repo.fetch_totals()
+            totals = self._get_totals()
             window = self._repo.fetch_window(self._window)
             intervals = (
                 self._repo.fetch_intervals(self._cwindow)
