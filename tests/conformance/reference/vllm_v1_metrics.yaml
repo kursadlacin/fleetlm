@@ -12,6 +12,9 @@
 # Ref:     main
 # Fetched: 2026-06-13  (by the `vllm` skill)
 # Cross-checked v0 names against vllm-project/vllm@v0.6.0 vllm/engine/metrics.py.
+# 2026-07-05: cache_config_info added (verified against main: loggers.py
+#   `info_gauge.labels(**metrics_info).set(1)` + vllm/config/cache.py
+#   `metrics_info()` returning every CacheConfig field as a string label).
 #
 # --- The subtlety this file pins down --------------------------------------
 # `registered_name` is the string passed to the prometheus_client constructor.
@@ -129,3 +132,14 @@ metrics:
     registered_name: vllm:request_inference_time_seconds
     scraped_name: vllm:request_inference_time_seconds
     type: histogram
+
+  # --- Engine/cache configuration info (value-1 gauge; llm-d reads it) --------
+  - role: cache_config_info
+    registered_name: vllm:cache_config_info
+    scraped_name: vllm:cache_config_info
+    type: gauge
+    # Upstream quirk: its labels are the CacheConfig fields as strings
+    # (block_size, num_gpu_blocks, gpu_memory_utilization, ...) plus `engine` —
+    # it does NOT carry model_name, unlike every other vLLM metric. The
+    # always-present-labels checks honour this flag.
+    labels_from_config: true

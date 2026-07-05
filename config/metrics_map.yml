@@ -40,6 +40,13 @@ vllm:
   decode_time_seconds: vllm:request_decode_time_seconds         # histogram: time in DECODE phase
   inference_time_seconds: vllm:request_inference_time_seconds   # histogram: time in RUNNING phase (prefill+decode)
 
+  # --- Capacity signal / llm-d parity (OPTIONAL) ------------------------------
+  # Value-1 info gauge whose labels are the engine's CacheConfig fields
+  # (block_size, num_gpu_blocks, ...). llm-d's router reads it; we collect it for
+  # KV-capacity context panels. NOTE: it carries engine but NOT model_name — the
+  # per-instance slice comes from the vllm_instance/model target labels.
+  cache_config_info: vllm:cache_config_info
+
 dcgm:
   gpu_temp: DCGM_FI_DEV_GPU_TEMP
   tensor_active: DCGM_FI_PROF_PIPE_TENSOR_ACTIVE

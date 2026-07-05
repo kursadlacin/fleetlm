@@ -43,6 +43,14 @@ Pin `<ref>` to a tag/commit and record it in the fixture header. Default `main`.
 metric in v1 also carries an `engine` label in addition to `model_name`; our
 recording rules must aggregate both away (`... by (vllm_instance, model)`).
 
+**Exception — config-info gauges.** `vllm:cache_config_info` (value-1 gauge) gets
+its labels from `CacheConfig.metrics_info()` — every config field as a string
+(`block_size`, `num_gpu_blocks`, ...) plus `engine`, and **NO `model_name`**.
+Mark such metrics `labels_from_config: true` in the reference so the
+always-present-labels checks (conformance + `tests/unit/test_vllm_mock.py`)
+exempt them; per-instance slicing comes from the `vllm_instance`/`model` target
+labels instead.
+
 ## The frozen reference
 
 `tests/conformance/reference/vllm_v1_metrics.yaml` is the single source of truth,

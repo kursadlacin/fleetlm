@@ -1,0 +1,218 @@
+{
+  "uid": "llmobs-capacity",
+  "title": "Capacity / Admission — the Load-Balancer Door (Engineer)",
+  "tags": ["fleetlm", "engineer", "capacity"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "vllm_instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(vllm_instance:fullness:ratio, vllm_instance)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Admit? (llm-d cut: fullness < 100%)",
+      "description": "The signal an application-level load balancer queries before routing (Prometheus HTTP API, series capacity:admit). 0 also covers down/stale instances — an unobservable endpoint counts as full, per llm-d. ADVISORY: vLLM itself never rejects.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "FULL → route elsewhere", "color": "red", "index": 0 },
+              "1": { "text": "Room — admit", "color": "green", "index": 1 }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "capacity:admit{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}} ({{model}})", "instant": true }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Admit, strict (+ speed promise + prefill-storm gates)",
+      "description": "llm-d cut AND everyone keeps the promised per-request tok/s (learned ceiling ÷ target) AND no prefill storm. The fleetlm extension for stable per-user speed; both extra gates default OPEN while their signal is absent.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 0 },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [
+            { "type": "value", "options": {
+              "0": { "text": "FULL (strict)", "color": "red", "index": 0 },
+              "1": { "text": "Room (strict)", "color": "green", "index": 1 }
+            } }
+          ]
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "capacity:admit_strict{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}} ({{model}})", "instant": true }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Fullness per instance (llm-d PodScore) — >100% is real backpressure",
+      "description": "max(waiting/5, kv_usage/0.80), copied verbatim from llm-d's utilization detector. 10 waiting requests read as 200% — the overshoot above the 100% line IS the signal.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null },
+            { "color": "red", "value": 1 }
+          ] }
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:fullness:ratio{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Model fullness (pool mean over replicas) — the fallback trigger",
+      "description": "llm-d's pool Saturation: the mean over a model's instances. \"Is the BIG model full, should traffic fall back?\" reads from this line crossing 100%.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null },
+            { "color": "red", "value": 1 }
+          ] }
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "model:fullness:avg", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Per-request decode speed vs the 20 tok/s promise",
+      "description": "Mean = throughput ÷ running (what continuous batching hands each user); felt = 1/p95 inter-token latency (the streaming speed the slowest users see). The 20 tok/s line is the TPOT SLO (slo.yml) — kept in sync with the admission gate by a unit test.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null },
+            { "color": "green", "value": 20 }
+          ] }
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:tokps_per_request:avg5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}} mean tok/s/req" },
+        { "refId": "B", "expr": "1 / clamp_min(vllm_instance:itl_seconds:p95_5m{vllm_instance=~\"$vllm_instance\"}, 0.001)", "legendFormat": "{{vllm_instance}} felt tok/s (p95 ITL)" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Learned throughput ceiling (tok/s)",
+      "description": "0.95-quantile of generation throughput observed while a queue existed over 7d — the measured effective ceiling of this model+config. Honest blank until the instance first saturates; never invented.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 14 },
+      "options": { "colorMode": "value", "graphMode": "area", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "noValue": "not yet measured (never saturated)", "decimals": 0 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:saturated_tokps:est{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Speed headroom (requests that still fit)",
+      "description": "ceiling ÷ 20 tok/s − running: how many MORE concurrent requests this instance takes before someone drops below the promise. Absent while the ceiling is unlearned.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 14 },
+      "options": { "colorMode": "value", "graphMode": "area", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "noValue": "ceiling not yet learned", "decimals": 0 } },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:admit_headroom:requests{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Evidence — queue depth (waiting)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 22 },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:requests_waiting:max{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Evidence — KV cache usage (gate at 80%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 22 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null },
+            { "color": "red", "value": 0.8 }
+          ] }
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:kv_cache_usage:ratio{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Evidence — prefill share of engine time (storm gate at 50%)",
+      "description": "Share of inference seconds spent reading prompts instead of generating. Above 50% the strict gate closes: admitting more prompts during a giant-context storm slows every stream. Empty on engines without phase histograms.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 22 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null },
+            { "color": "red", "value": 0.5 }
+          ] }
+        }
+      },
+      "targets": [
+        { "refId": "A", "expr": "vllm_instance:prefill_time_fraction:ratio5m{vllm_instance=~\"$vllm_instance\"}", "legendFormat": "{{vllm_instance}}" }
+      ]
+    }
+  ]
+}

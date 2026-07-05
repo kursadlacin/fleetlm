@@ -107,11 +107,24 @@ def test_idle_has_zero_throughput(mm):
 
 def test_every_series_carries_engine_label(mm):
     """Real vLLM v1 attaches `engine` to every metric; the mock must too, so the
-    offline stack exercises the same label cardinality the rules aggregate away."""
+    offline stack exercises the same label cardinality the rules aggregate away.
+    vllm:cache_config_info is the upstream-verified exception: its labels are the
+    CacheConfig fields + engine, with NO model_name (see the frozen reference)."""
     text = render(mm, "m", load_scenario("hw_bound"), 60)
     for (name, labels), _ in _samples(text).items():
         assert ("engine", "0") in labels, f"{name} is missing the engine label"
-        assert ("model_name", "m") in labels, f"{name} is missing model_name"
+        if name != "vllm:cache_config_info":
+            assert ("model_name", "m") in labels, f"{name} is missing model_name"
+
+
+def test_cache_config_info_carries_config_labels(mm):
+    """The info gauge must expose the labels llm-d's router reads (block_size,
+    num_gpu_blocks) with value 1, mirroring CacheConfig.metrics_info() upstream."""
+    s = _samples(render(mm, "m", load_scenario("healthy"), 60))
+    labels = frozenset(
+        [("block_size", "16"), ("engine", "0"), ("num_gpu_blocks", "8192")]
+    )
+    assert s[("vllm:cache_config_info", labels)] == 1
 
 
 _ALL_SCENARIOS = ("healthy", "hw_bound", "kv_bound", "config_bound", "idle", "vision")

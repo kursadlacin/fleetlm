@@ -78,6 +78,46 @@ Two complementary layers:
   window-summary stats (avg queue, processed, p95, max/mean concurrent over the
   selected range) — needs `PROM_RETENTION` long enough (default 90d).
 
+## Capacity / fullness signal (the load-balancer door)
+
+"Does this instance have room for one more request?" — answered as Prometheus
+series your **own application-level load balancer** can query before routing
+(fleetlm stays an observer; vLLM itself never rejects — the signal is advisory):
+
+| Series | Meaning |
+| --- | --- |
+| `vllm_instance:fullness:ratio` | llm-d's PodScore, verbatim: `max(waiting/5, kv_usage/0.80)`. **Exceeds 1.0 by design** — 10 waiting requests read as 2.0 (200%); the overshoot is the backpressure signal. |
+| `model:fullness:avg` | llm-d's pool saturation: mean over a model's replicas. The **fallback trigger** — "is the big model full, send traffic to the fallback model?" reads from this. |
+| `capacity:admit` | 0/1 at llm-d's cut (`fullness < 1.0`), and 0 for a down/stale instance (an unobservable endpoint counts as full — llm-d's rule, so a consumer never misreads "no data" as "room"). |
+| `capacity:admit_strict` | `admit` AND everyone keeps **≥ 20 tok/s** (learned throughput ceiling ÷ the TPOT SLO target — the two files are kept in sync by a unit test) AND no prefill storm (≥ 50% of engine time reading prompts). Both extension gates default open while their signal is absent. |
+| `vllm_instance:admit_headroom:requests` | how many MORE concurrent requests fit before someone drops below the promised speed. |
+
+The fullness math is a cited copy of **llm-d's utilization saturation detector**
+(defaults queue=5, kv=0.80, cut at 1.0), frozen with source pointers in
+`tests/conformance/reference/llmd_scheduler.yaml` and enforced by conformance
+tests. The throughput ceiling is **measured, never configured**: the 0.95-quantile
+of generation tok/s observed while a queue existed (a queue proves the engine was
+flat out), over 7 days — blank until the instance first saturates.
+
+Consume it with one HTTP call from your LB:
+
+```bash
+curl -s 'http://<prometheus>:9090/api/v1/query?query=capacity:admit'
+# -> per (vllm_instance, model): value "1" (room) or "0" (full / down)
+curl -s 'http://<prometheus>:9090/api/v1/query?query=model:fullness:avg'
+# -> per model: 0.4 = plenty of room · 1.0+ = saturated, use the fallback model
+```
+
+Honest limits: the data is **~30–45 s old** (scrape + rule eval). That is fine
+while the average request lifetime is much longer than the data age (long decodes
+— the usual case here); it is NOT a 50 ms-fresh router like llm-d. Per-request
+prefix-cache affinity, in-flight token accounting and session stickiness are
+deliberately **not** replicated — they need the incoming prompt and router-internal
+state (see `not_replicated` in the llm-d reference). Tips for the LB side: prefer
+weighting by `admit_headroom` over argmax (avoids thundering-herd onto one
+instance), or borrow llm-d's probabilistic admission — reject with probability
+`min(fullness⁵ × 300, 1)`.
+
 ## Storage, retention & growth
 
 You do **not** need to wire vLLM to a database — and you do **not** need a separate

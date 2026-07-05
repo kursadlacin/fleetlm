@@ -24,7 +24,7 @@ from fleetlm.config import load_metrics_map
 # Tokens that look like one of OUR metrics (raw vLLM/DCGM + recording-rule
 # outputs + accounting exporter). Longer/more-specific prefixes first.
 _METRIC_RE = re.compile(
-    r"(?:vllm_instance:|vllm:|bottleneck:|model:|DCGM_|litellm_)[A-Za-z0-9_:]*"
+    r"(?:vllm_instance:|vllm:|bottleneck:|capacity:|model:|DCGM_|litellm_)[A-Za-z0-9_:]*"
 )
 _HIST_SUFFIX = ("_bucket", "_sum", "_count")
 

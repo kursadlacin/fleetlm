@@ -78,6 +78,20 @@ def render(
     gauge("requests_waiting", scenario.requests_waiting)
     gauge("kv_cache_usage", scenario.kv_cache_usage)
 
+    # --- cache-config info gauge (value 1) ---
+    # Upstream quirk (see tests/conformance/reference/vllm_v1_metrics.yaml): its
+    # labels are CacheConfig fields + engine, WITHOUT model_name. Optional role —
+    # skipped when an operator's metrics_map predates it.
+    cache_info = v.get("cache_config_info")
+    if cache_info:
+        info_labels: Pairs = [
+            ("block_size", str(scenario.cache_block_size)),
+            ("engine", engine),
+            ("num_gpu_blocks", str(scenario.cache_num_gpu_blocks)),
+        ]
+        lines.append(f"# TYPE {cache_info} gauge")
+        lines.append(f"{cache_info}{_labels(info_labels)} 1")
+
     # --- token counters ---
     counter("generation_tokens_total", math.floor(scenario.generation_tokens_per_s * elapsed))
     prompt_tokens = math.floor(scenario.prompt_tokens_per_s * elapsed)
