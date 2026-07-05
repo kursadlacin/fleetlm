@@ -52,26 +52,31 @@ def _known_metric_names():
     return known
 
 
-def _is_prometheus(obj):
-    """A panel/var targets Prometheus if its datasource type is prometheus or
-    unset (the default). SQL (postgres) panels are skipped — they're validated by
+def _is_prometheus_ds(ds):
+    """A datasource value means Prometheus if its type is prometheus or unset
+    (the default). SQL (postgres) datasources are skipped — they're validated by
     the SQL PII guard instead."""
-    ds = obj.get("datasource")
     if isinstance(ds, dict):
         return ds.get("type") in (None, "prometheus")
     return True
 
 
 def _exprs_in_dashboard(dash):
-    """Yield every PromQL expression string used by Prometheus panels/vars."""
+    """Yield every PromQL expression string used by Prometheus panels/vars.
+
+    The datasource is resolved per-TARGET first, falling back to the panel:
+    in a mixed-datasource panel the panel-level type is "datasource"
+    (`-- Mixed --`) and each target pins its own — those Prometheus exprs
+    must not escape the catalog check."""
     for panel in dash.get("panels", []):
-        if not _is_prometheus(panel):
-            continue
         for target in panel.get("targets", []):
-            if isinstance(target, dict) and target.get("expr"):
+            if not (isinstance(target, dict) and target.get("expr")):
+                continue
+            ds = target.get("datasource") or panel.get("datasource")
+            if _is_prometheus_ds(ds):
                 yield target["expr"]
     for var in dash.get("templating", {}).get("list", []):
-        if not _is_prometheus(var):
+        if not _is_prometheus_ds(var.get("datasource")):
             continue
         q = var.get("query")
         if isinstance(q, str) and q:

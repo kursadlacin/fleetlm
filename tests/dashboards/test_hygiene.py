@@ -78,6 +78,25 @@ def test_data_panels_have_datasource_and_a_query(path):
 
 
 @pytest.mark.parametrize("path", _dashboard_files(), ids=lambda p: os.path.basename(p))
+def test_mixed_panels_pin_a_datasource_on_every_target(path):
+    """In a `-- Mixed --` panel the panel-level datasource is just a marker;
+    a target without its own datasource renders as 'no data' in Grafana AND
+    escapes the per-target routing in the catalog/PII guards."""
+    with open(path, "r", encoding="utf-8") as fh:
+        dash = json.load(fh)
+    problems = []
+    for p in _all_panels(dash):
+        ds = p.get("datasource") or {}
+        if not (isinstance(ds, dict) and ds.get("type") == "datasource"):
+            continue  # not a mixed panel
+        title = p.get("title", p.get("id"))
+        for t in p.get("targets", []) or []:
+            if not (isinstance(t, dict) and t.get("datasource")):
+                problems.append(f"panel {title!r}: target {t.get('refId', '?')} has no datasource")
+    assert not problems, f"{os.path.basename(path)}: " + "; ".join(problems)
+
+
+@pytest.mark.parametrize("path", _dashboard_files(), ids=lambda p: os.path.basename(p))
 def test_template_vars_have_names(path):
     with open(path, "r", encoding="utf-8") as fh:
         dash = json.load(fh)

@@ -25,13 +25,17 @@ _BANNED_ANYWHERE = ("end_user", "requester_ip_address")
 
 
 def _postgres_sql(dash):
-    """Yield every SQL string from postgres-datasource panels and template vars."""
+    """Yield every SQL string from panels and template vars.
+
+    Deliberately keyed on the presence of `rawSql`, NOT on the panel's
+    datasource type: a mixed-datasource panel carries its postgres targets
+    under a `-- Mixed --` panel datasource, and SQL that escaped this guard
+    would be SQL that can SELECT PII unchecked.
+    """
     for panel in dash.get("panels", []):
-        ds = panel.get("datasource") or {}
-        if isinstance(ds, dict) and ds.get("type") == "postgres":
-            for t in panel.get("targets", []):
-                if isinstance(t, dict) and t.get("rawSql"):
-                    yield t["rawSql"]
+        for t in panel.get("targets", []):
+            if isinstance(t, dict) and t.get("rawSql"):
+                yield t["rawSql"]
     for var in dash.get("templating", {}).get("list", []):
         ds = var.get("datasource") or {}
         if isinstance(ds, dict) and ds.get("type") == "postgres":
