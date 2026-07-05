@@ -21,6 +21,7 @@ No raw API key and no end_user label ever appears.
 
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from typing import Dict, List, Tuple
 
@@ -124,8 +125,17 @@ class AccountingCollector:
                 else []
             )
             up = 1
-        except Exception:  # DB unavailable -> report down, don't crash the scrape
+        except Exception as exc:  # DB unavailable -> report down, don't crash the scrape
             totals, window, intervals, up = [], [], [], 0
+            # The operator's only path to the root cause on an air-gapped box is
+            # this container's log — name the real error, never swallow it.
+            print(
+                f"[litellm-accounting-exporter] DB read failed ({type(exc).__name__}): {exc}"
+                ' — check LITELLM_DB_DSN (host/user/password/sslmode) and SELECT grants on'
+                ' "LiteLLM_SpendLogs"/"LiteLLM_VerificationToken"',
+                file=sys.stderr,
+                flush=True,
+            )
 
         yield GaugeMetricFamily(
             "litellm_accounting_up", "1 if the LiteLLM DB read succeeded", value=up

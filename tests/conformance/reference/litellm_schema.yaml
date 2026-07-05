@@ -7,16 +7,13 @@
 # ONLY this file so `make validate` stays deterministic and offline.
 #
 # Source:  BerriAI/litellm  ->  schema.prisma
-# Ref:     main
-# Fetched: 2026-06-13  (by the `litellm` skill)
+# Ref:     v1.89.4  (pinned to the version deployed on the target cluster)
+# Fetched: 2026-07-05  (by the `litellm` skill; previously main @ 2026-06-13)
 #
 # Live-validated: 2026-06-13 against a real `ghcr.io/berriai/litellm:main-stable`
-# proxy (docker-compose.litellm.yml). The live table had MORE columns than below
-# (newer: agent_id, messages, response, session_id, status, request_duration_ms,
-# proxy_server_request, mcp_namespaced_tool_name) but ALL `exporter_requires`
-# columns + every `forbidden_metric_labels` column were present, the api_key==token
-# join held, and the exporter produced correct anonymised metrics. So this frozen
-# subset remains a valid contract for the exporter. Note: in real SpendLogs,
+# proxy (docker-compose.litellm.yml): all `exporter_requires` columns + every
+# `forbidden_metric_labels` column were present, the api_key==token join held,
+# and the exporter produced correct anonymised metrics. Note: in real SpendLogs,
 # `model` holds the full litellm string (e.g. "hosted_vllm/llama-3.1-8b") and
 # `team_id` is a UUID — the exporter groups by them as-is.
 #
@@ -31,7 +28,6 @@ tables:
     columns:
       request_id: String
       call_type: String
-      status: String           # "success" / "failure" — the request outcome
       api_key: String          # the HASHED virtual key (joins VerificationToken.token)
       spend: Float
       total_tokens: Int
@@ -39,6 +35,7 @@ tables:
       completion_tokens: Int
       startTime: DateTime
       endTime: DateTime
+      request_duration_ms: Int?
       completionStartTime: DateTime?
       model: String
       model_id: String?
@@ -51,9 +48,16 @@ tables:
       cache_key: String?
       request_tags: Json?
       team_id: String?
+      organization_id: String?
       end_user: String?        # high-cardinality / PII — exporter MUST NOT emit it
       requester_ip_address: String?
-      organization_id: String?
+      messages: Json?
+      response: Json?
+      session_id: String?
+      status: String?          # "success" / "failure"; NULL-safe in the exporter SQL
+      mcp_namespaced_tool_name: String?
+      agent_id: String?
+      proxy_server_request: Json?
 
   LiteLLM_VerificationToken:
     primary_key: token
@@ -61,16 +65,46 @@ tables:
       token: String            # HASHED api key (PK); == SpendLogs.api_key
       key_name: String?
       key_alias: String?
+      soft_budget_cooldown: Boolean
       spend: Float
       expires: DateTime?
       models: String[]
+      aliases: Json
+      config: Json
+      router_settings: Json?
       user_id: String?
       team_id: String?
+      agent_id: String?
+      project_id: String?
+      permissions: Json
+      max_parallel_requests: Int?
+      metadata: Json
+      blocked: Boolean?
+      tpm_limit: BigInt?
+      rpm_limit: BigInt?
       max_budget: Float?
+      budget_duration: String?
+      budget_reset_at: DateTime?
+      allowed_cache_controls: String[]
+      allowed_routes: String[]
+      policies: String[]
+      access_group_ids: String[]
+      model_spend: Json
+      model_max_budget: Json
       budget_id: String?
       organization_id: String?
-      created_at: DateTime    # @default(now()) — required upstream
-      updated_at: DateTime    # @updatedAt — required upstream
+      object_permission_id: String?
+      created_at: DateTime?
+      created_by: String?
+      updated_at: DateTime?
+      updated_by: String?
+      last_active: DateTime?
+      rotation_count: Int?
+      auto_rotate: Boolean?
+      rotation_interval: String?
+      last_rotation_at: DateTime?
+      key_rotation_at: DateTime?
+      budget_limits: Json?
 
 # Columns the accounting exporter's SQL depends on. Every entry MUST exist in the
 # table's `columns` above, or the exporter will fail at query time.
