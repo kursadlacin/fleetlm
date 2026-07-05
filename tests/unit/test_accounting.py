@@ -21,8 +21,10 @@ class FakeRepo:
         self._t = totals
         self._w = totals if window is None else window
         self._fail = fail
+        self.totals_calls = 0
 
     def fetch_totals(self):
+        self.totals_calls += 1
         if self._fail:
             raise RuntimeError("db down")
         return self._t
@@ -105,6 +107,46 @@ def test_db_failure_logs_the_real_error(capsys):
     assert "RuntimeError" in err and "db down" in err
 
 
+def test_totals_are_cached_until_refresh_interval_elapses():
+    """fetch_totals() is an unbounded scan over all of SpendLogs — at real fleet
+    scale (tens of millions of rows) it must not re-run on every 15s scrape."""
+    repo = FakeRepo(ROWS)
+    clock = [1_000.0]
+    collector = AccountingCollector(
+        repo, window_seconds=300, totals_refresh_seconds=300, now_fn=lambda: clock[0]
+    )
+
+    list(collector.collect())
+    assert repo.totals_calls == 1
+
+    list(collector.collect())  # still inside the refresh window -> cached
+    assert repo.totals_calls == 1
+
+    clock[0] += 301  # past the refresh window -> re-scan
+    list(collector.collect())
+    assert repo.totals_calls == 2
+
+
+def test_warm_up_seeds_the_cache_so_first_scrape_does_not_rescan():
+    repo = FakeRepo(ROWS)
+    collector = AccountingCollector(repo, window_seconds=300, totals_refresh_seconds=300)
+
+    collector.warm_up()
+    assert repo.totals_calls == 1
+
+    list(collector.collect())
+    assert repo.totals_calls == 1  # first scrape reuses the warm-up fetch
+
+
+def test_warm_up_raises_on_db_failure():
+    """app.py's startup probe relies on warm_up() propagating the real
+    exception so it can log it, instead of silently swallowing it."""
+    repo = FakeRepo(ROWS, fail=True)
+    collector = AccountingCollector(repo)
+    with pytest.raises(RuntimeError):
+        collector.warm_up()
+
+
 @pytest.mark.parametrize(
     "api_key,alias,expected",
     [
@@ -138,3 +180,11 @@ def test_config_requires_dsn():
         ExporterConfig.from_env(env={})
     cfg = ExporterConfig.from_env(env={"LITELLM_DB_DSN": "postgresql://x", "ACCT_EXPORTER_PORT": "9200"})
     assert cfg.port == 9200
+    assert cfg.totals_refresh_seconds == 300  # default when unset
+
+
+def test_config_reads_totals_refresh_seconds():
+    cfg = ExporterConfig.from_env(
+        env={"LITELLM_DB_DSN": "postgresql://x", "ACCT_TOTALS_REFRESH_SECONDS": "900"}
+    )
+    assert cfg.totals_refresh_seconds == 900

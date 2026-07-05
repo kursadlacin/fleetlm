@@ -14,6 +14,7 @@ class ExporterConfig:
     port: int = 9105
     hash_display_chars: int = 12
     concurrency_window_seconds: int = 60
+    totals_refresh_seconds: int = 300
 
     @staticmethod
     def from_env(env=None) -> "ExporterConfig":
@@ -30,4 +31,5 @@ class ExporterConfig:
             port=int(env.get("ACCT_EXPORTER_PORT", "9105")),
             hash_display_chars=int(env.get("ACCT_HASH_DISPLAY_CHARS", "12")),
             concurrency_window_seconds=int(env.get("ACCT_CONCURRENCY_WINDOW_SECONDS", "60")),
+            totals_refresh_seconds=int(env.get("ACCT_TOTALS_REFRESH_SECONDS", "300")),
         )

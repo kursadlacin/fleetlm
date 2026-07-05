@@ -61,6 +61,16 @@
       "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
       "fieldConfig": { "defaults": { "unit": "currencyUSD", "custom": { "stacking": { "mode": "normal" } } } },
       "targets": [ { "refId": "A", "expr": "sum by (team) (rate(litellm_spend_usd_total[5m]))", "legendFormat": "{{team}}" } ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Usage by model (requests per interval)",
+      "description": "How much load each model carried, bucketed to the zoom level. Pick a wide range (e.g. 30-90d) to see which models' load is trending up — the evidence for 'this model needs more GPUs, that one needs fewer'.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 14 },
+      "fieldConfig": { "defaults": { "custom": { "stacking": { "mode": "normal" } } } },
+      "targets": [ { "refId": "A", "expr": "sum by (model) (increase(litellm_requests_total[$__interval]))", "legendFormat": "{{model}}" } ]
     }
   ]
 }
