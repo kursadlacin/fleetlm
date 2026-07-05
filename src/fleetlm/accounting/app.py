@@ -6,6 +6,7 @@ Builds config from the environment, registers the collector, and serves
 
 from __future__ import annotations
 
+import sys
 import time
 
 from prometheus_client import REGISTRY, start_http_server
@@ -28,6 +29,20 @@ def main() -> None:
     )
     start_http_server(cfg.port)
     print(f"[litellm-accounting-exporter] serving :{cfg.port}/metrics (window={cfg.window_seconds}s)", flush=True)
+    # One-shot startup probe: the DB is otherwise first touched at the first
+    # scrape, so a bad DSN/grant would show nothing in the log until Prometheus
+    # asks. Never exits — the DB may simply not be up yet (litellm_accounting_up
+    # stays 0 and every failed scrape logs the reason).
+    try:
+        repo.fetch_totals()
+        print("[litellm-accounting-exporter] startup DB check OK", flush=True)
+    except Exception as exc:
+        print(
+            f"[litellm-accounting-exporter] startup DB check FAILED ({type(exc).__name__}): {exc}"
+            " — metrics will report litellm_accounting_up=0 until the DB is reachable",
+            file=sys.stderr,
+            flush=True,
+        )
     try:
         while True:
             time.sleep(3600)

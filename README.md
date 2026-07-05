@@ -143,6 +143,34 @@ Key points:
 
 6. Open Grafana, find the **fleetlm** folders (Engineer / Manager).
 
+### If the LiteLLM/accounting side shows no data
+
+Work through the signals in order — each one isolates a different failure class:
+
+1. **`docker logs <litellm-accounting-exporter container>`.** The exporter names
+   its problem:
+   - `ValueError: LITELLM_DB_DSN is required` + crash-loop → the env var never
+     reached the container (root `.env` not created/filled — see step 3).
+   - `startup DB check FAILED (OperationalError): password authentication failed`
+     → wrong user/password in the DSN (a `CHANGE_ME` placeholder still in `.env`?).
+   - `... could not translate host name` / `connection timed out` → wrong
+     host/port, a firewall, or Postgres not accepting the exporter's IP
+     (`listen_addresses`, `pg_hba.conf`).
+   - `... permission denied for table` → the step-4 `GRANT SELECT` is missing.
+   - `... relation "LiteLLM_SpendLogs" does not exist` → DSN points at the wrong
+     database, or LiteLLM was deployed with a non-default Postgres schema — then
+     `ALTER ROLE fleetlm_ro SET search_path = <that_schema>;`
+2. **`curl -s http://<exporter>:9105/metrics | grep litellm_accounting_up`** —
+   `0` means every DB read fails (the log line above says why); `1` means the
+   exporter side is healthy.
+3. **`up == 1` but panels empty** → LiteLLM is not writing spend logs. Check
+   `SELECT count(*) FROM "LiteLLM_SpendLogs";` grows with traffic, and that the
+   LiteLLM config does **not** set `general_settings.disable_spend_logs: true`.
+4. **Prometheus target DOWN** (`up{job="litellm_accounting"} == 0` in
+   Prometheus → Targets) while the container runs → name/network mismatch: the
+   scrape target `litellm-accounting-exporter:9105` in `prometheus/prometheus.yml`
+   must resolve from the Prometheus container.
+
 ## Adding a model later
 
 Add one entry to `config/vllm_targets.yml` (and optionally `config/gpu_pinning.yml`),

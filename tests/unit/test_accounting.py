@@ -95,6 +95,16 @@ def test_up_one_when_healthy():
     assert reg.get_sample_value("litellm_accounting_up", {}) == 1
 
 
+def test_db_failure_logs_the_real_error(capsys):
+    """up=0 alone is undiagnosable on an air-gapped box — the collector must name
+    the underlying exception in the container log (stderr), not swallow it."""
+    reg = _registry(FakeRepo(ROWS, fail=True))
+    assert reg.get_sample_value("litellm_accounting_up", {}) == 0
+    err = capsys.readouterr().err
+    assert "DB read failed" in err
+    assert "RuntimeError" in err and "db down" in err
+
+
 @pytest.mark.parametrize(
     "api_key,alias,expected",
     [
